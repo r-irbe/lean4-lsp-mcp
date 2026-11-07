@@ -76,7 +76,7 @@ function parseArgs(argv) {
 }
 
 function printHelp() {
-  console.log(`usage: lean-harvest <out.tsv> "<flag1> <flag2> ..." [files...]
+  fs.writeSync(1, `usage: lean-harvest <out.tsv> "<flag1> <flag2> ..." [files...]
 Options:
   -o, --output <file>    Output TSV or JSON file
   -f, --flags <string>   Space-separated linter flags (e.g. "linter.style.header linter.style.haveILetI")
@@ -84,7 +84,7 @@ Options:
   -t, --timeout <sec>    Timeout per Lean process in seconds (default: 300)
   -d, --pkg-dir <dir>    Lake package directory (default: cwd)
       --json             Output JSON instead of TSV
-  -h, --help             Show this help`);
+  -h, --help             Show this help\n`);
 }
 
 function findLeanFiles(dir) {
@@ -213,12 +213,12 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
 
   if (!opts.output) {
-    console.error("error: missing output file");
+    fs.writeSync(2, "error: missing output file\n");
     printHelp();
     process.exit(2);
   }
   if (opts.flags.length === 0) {
-    console.error("error: missing linter flags");
+    fs.writeSync(2, "error: missing linter flags\n");
     printHelp();
     process.exit(2);
   }
