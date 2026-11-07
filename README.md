@@ -118,3 +118,7 @@ See [`instructions.md`](./instructions.md) for copy-paste JSON payloads and agen
 
 [^mcp]: **Model Context Protocol (MCP)**: An open standard that lets AI coding assistants call external tools and language servers over stdio JSON-RPC.
 [^plausible]: **Plausible**: Lean 4's property-based testing library (similar to QuickCheck) that generates test inputs to find counterexamples to a theorem statement.
+
+### Axiom audit evidence scope
+
+`lean_metrics` with `action="axiom_audit"` (and its internal `lean_axiom_audit` handler) performs a source-text scan only. Its `clean` field means no local axiom declarations or sorry tokens were detected by that scan; it does not establish compiled correctness or transitive axiom closure. JSON results identify `evidence_kind="source-text-scan"`, `transitive_axiom_closure_checked=false` and `gate_eligible=false`. For declaration-level transitive axioms, use `lean_axiom_closure` with the declaring module, then apply the project's axiom whitelist. A source scan alone must not serve as a submission proof gate.

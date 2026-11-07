@@ -23,6 +23,23 @@ test("lean-harvest CLI rejects missing arguments", () => {
   assert.ok(res.stderr.includes("error: missing output file"));
 });
 
+test("lean-harvest CLI preserves help and error output before exit", () => {
+  const help = spawnSync("node", [binHarvest, "-h"], { encoding: "utf-8" });
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /usage: lean-harvest/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harvest_missing_flags_"));
+  try {
+    const out = path.join(dir, "must-not-exist.tsv");
+    const error = spawnSync("node", [binHarvest, "--output", out], { encoding: "utf-8" });
+    assert.equal(error.status, 2);
+    assert.match(error.stderr, /error: missing linter flags/);
+    assert.match(error.stdout, /usage: lean-harvest/);
+    assert.equal(fs.existsSync(out), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("lean-harvest CLI parses output correctly", () => {
   const tmpOut = path.join(os.tmpdir(), `harvest_test_${Date.now()}.json`);
   try {
