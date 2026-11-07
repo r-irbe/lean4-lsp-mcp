@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "artifact": "bin/lean-analyzer",
+  "sha256": "7b38476bb7ad2fc1eb4f360c98fe7b9594389fcde5b3763f8be70ebc2c4d040d",
+  "source_repository": "https://github.com/r-irbe/lean-analyzer",
+  "source_commit": "c45e006a68b64536fe001a5edb8bb485b838c5cc",
+  "platform": "linux-x86_64",
+  "evidence": "Previously reviewed native release artifact; hash matched recorded build receipt before copy. Source commit is available in the local analyzer handoff bundle; remote availability is not asserted.",
+  "source_sha256": {
+    "src/bin/lean_analyzer.rs": "baec95d44546ed8ba1168a9d1c22949386a4428c1c14793e153c723d35b7495a",
+    "src/source_diagnostics.rs": "aaf68a9d161a4da2434816f4ba032e0b4c4710be1f4429f7944f8ba41a9b0aa1",
+    "src/wasm_abi.rs": "7f024c3a9c4e3afae7ccf17d70b53fc793d58f8c324d6a755e3b9f9d31957670",
+    "tests/test_cli_help.rs": "e23b48b919366c8e17cad740c7b7d7687e127b482ea9beb1c12353d0a787936b",
+    "tests/test_sair_proof_policy.rs": "dda3c04428a19497b727a32df9c66a4f925895e6c99a58f10dd9b7fb4f179313"
+  }
+}
