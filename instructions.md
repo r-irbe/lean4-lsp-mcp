@@ -93,6 +93,15 @@ Synthesizes and executes a Plausible property test in an isolated scratch direct
   ```
 
 #### `lean_exec` (and legacy alias `lean_run_code`)
+A server serving a repository with a nested Lake project can select that project per call:
+`{"code":"import MyProject.Core\n#check Nat", "projectRoot":"path/to/lean-project"}`.
+The directory must resolve inside the served workspace. This selects its Lake
+context without rebinding other tools; a configured parent compiler context is
+not inherited by a different nested root. An explicitly supplied `context` still
+selects its exact admitted compiler and module roots. Compiler errors, timeouts,
+and unavailable environments return MCP `isError: true`; successful user output
+is never classified by searching its text for the word "Error".
+
 Runs Lean 4 code through an argument-vector invocation without creating temporary files: `lake env lean --stdin` for a Lake root, otherwise the explicitly admitted compiler.
 - **Required**: `code` (string).
 - **Optional**: `timeoutMs` (integer, default `15000`), `context` (trusted exact compiler context; see below).

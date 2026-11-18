@@ -338,6 +338,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       type: "object",
       properties: {
         code: { type: "string", description: "Lean 4 code to execute" },
+        projectRoot: { type: "string", description: "Optional nested project directory within the served workspace; does not rebind other tools" },
         context: LEAN_CONTEXT_SCHEMA,
         timeoutMs: { type: "integer", description: "Execution timeout in milliseconds (default: 15000)" },
       },
@@ -5193,6 +5194,8 @@ function firstErrorExcerpt(out: string): string {
     .slice(0, 600);
 }
 
+class LeanExecutionFailure extends Error {}
+
 export class McpServer {
   private projectRoot: string;
   private ileanIndex: Lean4IleanIndex;
@@ -5390,7 +5393,9 @@ export class McpServer {
           // unanswered.
           let contentText: string;
           try {
-            contentText = await this.executeTool(toolName, toolArgs);
+            contentText = toolName === "lean_exec" || toolName === "lean_run_code"
+              ? await this.executeLeanCodeTool(toolArgs)
+              : await this.executeTool(toolName, toolArgs);
           } catch (err) {
             return {
               jsonrpc: "2.0",
@@ -5676,13 +5681,14 @@ export class McpServer {
         return LeanSysrootBridge.inspectFFI(this.projectRoot, externName, action, cHeaderPath, context);
       }
       case "lean_run_code": {
-        const code = args.code;
-        if (!code) throw new Error("Missing required argument: 'code'");
-        return await this.runLeanStdin(
-          code,
-          args.context === undefined ? this.leanContext : validateLeanContext(args.context),
-          args.timeoutMs
-        );
+        // Preserve the diagnostic-string API for in-process callers; the MCP
+        // transport calls executeLeanCodeTool directly to retain failure status.
+        try {
+          return await this.executeLeanCodeTool(args);
+        } catch (error) {
+          if (error instanceof LeanExecutionFailure) return error.message;
+          throw error;
+        }
       }
 
       case "lean_axiom_closure": {
@@ -5703,7 +5709,7 @@ export class McpServer {
           throw new Error("Invalid argument: 'module' (expected a Lean module name without whitespace/semicolons)");
         }
         const code = (module ? `import ${module}\n\n` : "") + `#print axioms ${symbol}\n`;
-        const out = await this.runLeanStdin(code);
+        const out = await this.runLeanStdin(code, this.leanContext);
         if (out.startsWith("Error:")) return out;
         return out.trim() || `${symbol}: no axiom output (is the symbol in scope? pass the declaring module via 'module')`;
       }
@@ -8142,14 +8148,36 @@ export class McpServer {
    * modules resolve; the failure text carries a [hint] when the error is an
    * environment error (`unknown module prefix`, `unknown package`).
    */
+  private async executeLeanCodeTool(args: any): Promise<string> {
+    if (typeof args.code !== "string" || !args.code) throw new Error("Missing required argument: 'code'");
+    let executionRoot = this.projectRoot;
+    if (args.projectRoot !== undefined) {
+      if (typeof args.projectRoot !== "string" || !args.projectRoot.trim()) {
+        throw new Error("Invalid projectRoot: expected a project directory");
+      }
+      const workspace = fs.realpathSync(this.projectRoot);
+      const candidate = fs.realpathSync(path.resolve(this.projectRoot, args.projectRoot));
+      const relative = path.relative(workspace, candidate);
+      if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative) || !fs.statSync(candidate).isDirectory()) {
+        throw new Error("Invalid projectRoot: directory must remain within the served workspace");
+      }
+      executionRoot = candidate;
+    }
+    const context = args.context !== undefined ? validateLeanContext(args.context)
+      : fs.realpathSync(executionRoot) === fs.realpathSync(this.projectRoot) ? this.leanContext : undefined;
+    return this.runLeanStdin(args.code, context, args.timeoutMs, executionRoot);
+  }
+
   private runLeanStdin(
     code: string,
-    context: LeanContext | undefined = this.leanContext,
-    timeoutMsArg?: unknown
+    context: LeanContext | undefined,
+    timeoutMsArg?: unknown,
+    executionRoot: string = this.projectRoot
   ): Promise<string> {
-    const invocation = planLeanInvocation(this.projectRoot, ["--stdin"], context);
+    const invocation = planLeanInvocation(executionRoot, ["--stdin"], context);
     const unavailable = leanContextUnavailable(invocation);
-    if (unavailable) return Promise.resolve(unavailable);
+    if (unavailable) return Promise.reject(new LeanExecutionFailure(unavailable));
+    const fail = (text: string): Promise<string> => Promise.reject(new LeanExecutionFailure(text));
     const rawDefaultTimeout = Number(process.env.LEAN_RUN_CODE_TIMEOUT_MS);
     const defaultTimeoutMs =
       Number.isInteger(rawDefaultTimeout) && rawDefaultTimeout >= 1000 ? rawDefaultTimeout : 30000;
@@ -8175,7 +8203,7 @@ export class McpServer {
           /ETIMEDOUT|timed out/i.test(String(err?.message || ""));
         const combined = `${err.stdout || ""}${err.stderr || ""}` || String(err.message || err);
         if (isTimedOut) {
-          return Promise.resolve(
+          return fail(
             `Error: timeout_expired after ${timeoutMs}ms (${err.message || "Lean stdin execution timed out"})\n` +
               `Output: ${err.stdout || ""}\n` +
               `Error Output: ${err.stderr || ""}\n` +
@@ -8184,13 +8212,14 @@ export class McpServer {
               `${explainLeanFailure(combined, invocation)}`
           );
         }
-        return Promise.resolve(
+        return fail(
           `Error: ${err.message || String(err)}\nOutput: ${err.stdout || ""}\nError Output: ${err.stderr || ""}${explainLeanFailure(combined, invocation)}`
         );
       }
     }
 
-    return new Promise<string>((resolve) => {
+    return new Promise<string>((resolve, reject) => {
+      const failAsync = (text: string) => reject(new LeanExecutionFailure(text));
       let stdout = "";
       let stderr = "";
       let settled = false;
@@ -8235,7 +8264,7 @@ export class McpServer {
         settled = true;
         clearTimeout(timer);
         const combined = `${stdout}${stderr}` || String(err?.message || err);
-        resolve(
+        failAsync(
           `Error: ${err?.message || String(err)}\nOutput: ${stdout}\nError Output: ${stderr}${explainLeanFailure(combined, invocation)}`
         );
       });
@@ -8246,7 +8275,7 @@ export class McpServer {
         clearTimeout(timer);
         if (timedOut || signal === "SIGTERM" || signal === "SIGKILL") {
           const combined = `${stdout}${stderr}` || "Lean stdin execution timed out";
-          resolve(
+          failAsync(
             `Error: timeout_expired after ${timeoutMs}ms (Lean stdin execution timed out)\n` +
               `Output: ${stdout}\n` +
               `Error Output: ${stderr}\n` +
@@ -8259,7 +8288,7 @@ export class McpServer {
         if (exitCode !== 0) {
           const msg = `Command failed: ${invocation.command} ${invocation.args.join(" ")}`;
           const combined = `${stdout}${stderr}` || msg;
-          resolve(
+          failAsync(
             `Error: ${msg}\nOutput: ${stdout}\nError Output: ${stderr}${explainLeanFailure(combined, invocation)}`
           );
           return;
