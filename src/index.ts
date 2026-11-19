@@ -41,6 +41,7 @@ import {
   type NavArgs,
   type NavMode,
 } from "./navigation.ts";
+import { formatTreeShakeMarkdown, runLeanTreeShake } from "./tree_shake.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -88,6 +89,13 @@ import {
   type ExtractedSubLemma,
 } from "./sota_engines.ts";
 export * from "./sota_engines.ts";
+import {
+  LeanConeQueryEngine,
+  LeanProofCloneEngine,
+  LeanKernelWHNFHotspotEngine,
+  verifyKernelAxioms,
+} from "./graph_queries.ts";
+export * from "./graph_queries.ts";
 
 export interface IleanSymbolEntry {
   filePath: string;
@@ -283,7 +291,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       properties: {
         action: {
           type: "string",
-          enum: ["census", "hierarchy", "subgraph", "bigraph", "axiom_audit", "altproof", "proof_fidelity", "sair_audit"],
+          enum: ["census", "hierarchy", "subgraph", "bigraph", "axiom_audit", "altproof", "proof_fidelity", "sair_audit", "tree_shake", "cone_audit", "proof_clones", "whnf_hotspots"],
           description: "Metric action to perform (default: census)",
         },
         target: { type: "string", description: "Target file path, directory path, module name, or goal string" },
@@ -607,6 +615,121 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
         skipCounterexample: { type: "boolean", description: "If true, skips live Plausible execution for instant static preflight" },
       },
       required: ["filePath", "theoremName"],
+    },
+    annotations: {
+      readOnlyHint: true,
+    },
+  },
+  {
+    name: "lean_tree_shake",
+    description: "Declaration-level and module-level Lean 4 tree-shaker: traces transitive `.ilean` symbol references from one or more entry modules, prunes unreachable modules and declarations via `lean-analyzer parse --spans` UTF-8 byte spans, optionally anonymizes headers/URLs and scans for identity leaks, and emits a standalone verifiable Lake slice or `.tar.gz` archive.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        entryModules: {
+          type: "array",
+          items: { type: "string" },
+          description: "Root module names or .lean paths to preserve (e.g. ['MyProject.Concordance'])",
+        },
+        target: {
+          type: "string",
+          description: "Single entry module or .lean path shorthand when entryModules is omitted",
+        },
+        outputDir: {
+          type: "string",
+          description: "Optional directory to emit the standalone tree-shaken Lake project",
+        },
+        archivePath: {
+          type: "string",
+          description: "Optional .tar.gz path to emit a metadata-scrubbed deterministic archive",
+        },
+        granularity: {
+          type: "string",
+          enum: ["declaration", "module"],
+          description: "Pruning level: 'declaration' (default) or 'module'",
+        },
+        anonymize: {
+          type: "boolean",
+          description: "Scrub author/copyright headers and repository URLs for double-blind review (default: false)",
+        },
+        packageName: {
+          type: "string",
+          description: "Optional package name override in emitted lakefile/manifest",
+        },
+        forbiddenPatterns: {
+          type: "array",
+          items: { type: "string" },
+          description: "Case-insensitive substrings forbidden in emitted files (anonymity audit)",
+        },
+        verifyBuild: {
+          type: "boolean",
+          description: "Run standalone `lake build` on the emitted slice with self-healing module fallback (default: false)",
+        },
+        timeoutMs: {
+          type: "integer",
+          description: "Build verification timeout in ms (default: 600000)",
+        },
+        format: {
+          type: "string",
+          enum: ["json", "markdown"],
+          description: "Output format: 'json' (default) or 'markdown'",
+        },
+      },
+    },
+    annotations: {
+      readOnlyHint: false,
+    },
+  },
+  {
+    name: "lean_cone_query",
+    description: "Declaration-level transitive closure graph query separating runtime computation cone from proof verification cone. Audits for 0 Prop leakage, tracks @[csimp] twin pairs, and verifies strict axiom ceilings.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runtimeRoot: { type: "string", description: "Root of computational runtime cone (e.g. 'Submission.impl' or 'MyModule.compute')" },
+        proofRoot: { type: "string", description: "Root of formal proof cone (e.g. 'Submission.impl_correct')" },
+        trackCsimp: { type: "boolean", description: "Track paired @[csimp] twin declarations (default: true)" },
+        strictZeroProp: { type: "boolean", description: "Flag any Prop-typed constant or proof lemma in runtime cone (default: true)" },
+        permittedAxioms: { type: "array", items: { type: "string" }, description: "Permitted axioms list (default: [propext, Classical.choice, Quot.sound])" },
+        filePath: { type: "string", description: "Optional path to Lean source file" },
+        format: { type: "string", enum: ["json", "markdown"], description: "Output format (default: json)" },
+      },
+      required: ["runtimeRoot"],
+    },
+    annotations: {
+      readOnlyHint: true,
+    },
+  },
+  {
+    name: "lean_proof_clones",
+    description: "Locates highest-duplication proof subtrees and tactic bottlenecks across files for altproof compression and parametric helper lemma synthesis.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Path to Lean 4 source file" },
+        minNodes: { type: "integer", description: "Minimum AST tactic nodes in a clone subtree (default: 5)" },
+        minOccurrences: { type: "integer", description: "Minimum frequency to report as clone (default: 2)" },
+        synthesizeHelper: { type: "boolean", description: "Synthesize anti-unified parametric lemma signature (default: true)" },
+        format: { type: "string", enum: ["json", "markdown"], description: "Output format (default: json)" },
+      },
+      required: ["filePath"],
+    },
+    annotations: {
+      readOnlyHint: true,
+    },
+  },
+  {
+    name: "lean_kernel_whnf_hotspots",
+    description: "Identifies kernel WHNF reduction hotspots: branching recursor steps (>30 AST nodes), scalar (< 2^63) vs heap GMP (>= 2^63) limb boundaries, unshared subtrees, and lazy accumulator add-chains.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Path to Lean source file" },
+        symbol: { type: "string", description: "Optional specific declaration to audit" },
+        mpzThreshold: { type: "integer", description: "2^63 - 1 unboxed scalar ceiling" },
+        format: { type: "string", enum: ["json", "markdown"], description: "Output format (default: json)" },
+      },
+      required: ["filePath"],
     },
     annotations: {
       readOnlyHint: true,
@@ -1752,14 +1875,25 @@ export class Lean4IleanIndex {
           const refModule = constant?.c?.m;
           const refName = constant?.c?.n;
           if (!refModule || !refName) continue;
-          const refId = `${refModule}.${refName}`;
+          const sameRootPkg = (mod: string, name: string): boolean =>
+            Boolean(mod) && name.includes(".") && mod.split(".")[0] === name.split(".")[0];
+          const refId =
+            refName === refModule ||
+            refName.startsWith(refModule + ".") ||
+            sameRootPkg(refModule, refName)
+              ? refName
+              : `${refModule}.${refName}`;
           const usages = Array.isArray(refEntry?.usages) ? refEntry.usages : [];
           for (const usage of usages) {
             const declName = usage?.[4];
             if (typeof declName !== "string" || declName.length === 0) continue;
-            const qualified = moduleName && !declName.startsWith(moduleName)
-              ? `${moduleName}.${declName}`
-              : declName;
+            const qualified =
+              moduleName &&
+              declName !== moduleName &&
+              !declName.startsWith(moduleName + ".") &&
+              !sameRootPkg(moduleName, declName)
+                ? `${moduleName}.${declName}`
+                : declName;
             const declKeys = qualified === declName ? [declName] : [declName, qualified];
             for (const key of declKeys) {
               let refs = this.declToRefs.get(key);
@@ -4963,6 +5097,7 @@ export class McpServer {
     const candidates = [
       path.resolve(__dirname, "../data/itp-ontology/handbook-tables.v1.json"),
       path.resolve(__dirname, "../../data/itp-ontology/handbook-tables.v1.json"),
+      path.resolve(__dirname, "../../../vendor/itp-ontology/handbook-tables.v1.json"),
       path.resolve(process.cwd(), "data/itp-ontology/handbook-tables.v1.json"),
     ];
     const tablePath = candidates.find((p) => fs.existsSync(p));
@@ -5373,7 +5508,7 @@ export class McpServer {
       case "lean_run_code": {
         const code = args.code;
         if (!code) throw new Error("Missing required argument: 'code'");
-        return this.runLeanStdin(
+        return await this.runLeanStdin(
           code,
           args.context === undefined ? this.leanContext : validateLeanContext(args.context),
           args.timeoutMs
@@ -5398,7 +5533,7 @@ export class McpServer {
           throw new Error("Invalid argument: 'module' (expected a Lean module name without whitespace/semicolons)");
         }
         const code = (module ? `import ${module}\n\n` : "") + `#print axioms ${symbol}\n`;
-        const out = this.runLeanStdin(code);
+        const out = await this.runLeanStdin(code);
         if (out.startsWith("Error:")) return out;
         return out.trim() || `${symbol}: no axiom output (is the symbol in scope? pass the declaring module via 'module')`;
       }
@@ -7369,6 +7504,36 @@ export class McpServer {
             ...args,
             goal: args.goal || (typeof target === "string" && target !== "." ? target : ""),
           });
+        } else if (action === "tree_shake" || action === "treeshake" || action === "slice") {
+          return await this.executeTool("lean_tree_shake", {
+            ...args,
+            target,
+          });
+        } else if (action === "cone_audit" || action === "cone") {
+          return await this.executeTool("lean_cone_query", {
+            runtimeRoot: args.runtimeRoot || target,
+            proofRoot: args.proofRoot,
+            trackCsimp: args.trackCsimp,
+            strictZeroProp: args.strictZeroProp,
+            permittedAxioms: args.permittedAxioms,
+            filePath: args.filePath || (typeof target === "string" && target !== "." ? target : undefined),
+            format: args.format,
+          });
+        } else if (action === "proof_clones" || action === "clones") {
+          return await this.executeTool("lean_proof_clones", {
+            filePath: args.filePath || (typeof target === "string" && target !== "." ? target : undefined),
+            minNodes: args.minNodes,
+            minOccurrences: args.minOccurrences,
+            synthesizeHelper: args.synthesizeHelper,
+            format: args.format,
+          });
+        } else if (action === "whnf_hotspots" || action === "hotspots") {
+          return await this.executeTool("lean_kernel_whnf_hotspots", {
+            filePath: args.filePath || (typeof target === "string" && target !== "." ? target : undefined),
+            symbol: args.symbol,
+            mpzThreshold: args.mpzThreshold,
+            format: args.format,
+          });
         } else if (action === "proof_fidelity" || action === "fidelity_audit" || action === "sair_audit") {
           return await this.executeTool("lean_proof_fidelity_audit", {
             targetPath: target,
@@ -7489,6 +7654,95 @@ export class McpServer {
           });
         }
         return buildTheoremPreflightStatic(this.projectRoot, absPath, theoremName, cesResult);
+      }
+
+      case "lean_tree_shake": {
+        const rawEntries: string[] = Array.isArray(args.entryModules)
+          ? args.entryModules.map(String)
+          : args.target || args.moduleName || args.filePath
+            ? [String(args.target || args.moduleName || args.filePath)]
+            : [];
+        if (rawEntries.length === 0) {
+          throw new Error("Missing required argument: 'entryModules' (or 'target')");
+        }
+        const report = await runLeanTreeShake({
+          projectRoot: args.projectRoot ? String(args.projectRoot) : this.projectRoot,
+          entryModules: rawEntries,
+          outputDir: args.outputDir ? String(args.outputDir) : undefined,
+          archivePath: args.archivePath ? String(args.archivePath) : undefined,
+          granularity: args.granularity === "module" ? "module" : "declaration",
+          anonymize: args.anonymize === true,
+          packageName: args.packageName ? String(args.packageName) : undefined,
+          forbiddenPatterns: Array.isArray(args.forbiddenPatterns)
+            ? args.forbiddenPatterns.map(String)
+            : undefined,
+          verifyBuild: args.verifyBuild === true,
+          timeoutMs: args.timeoutMs !== undefined ? Number(args.timeoutMs) : undefined,
+          format: args.format === "markdown" ? "markdown" : "json",
+        });
+        return args.format === "markdown"
+          ? formatTreeShakeMarkdown(report)
+          : JSON.stringify(report, null, 2);
+      }
+
+      case "lean_cone_query": {
+        const runtimeRoot = String(args.runtimeRoot || args.symbol || args.target || "").trim();
+        if (!runtimeRoot) {
+          throw new Error("Missing required argument: 'runtimeRoot'");
+        }
+        const rawFile = args.filePath || args.path || args.file;
+        const resolvedFile = rawFile
+          ? (path.isAbsolute(String(rawFile)) ? String(rawFile) : path.resolve(this.projectRoot, String(rawFile)))
+          : undefined;
+        const res = LeanConeQueryEngine.execute({
+          runtimeRoot,
+          proofRoot: args.proofRoot ? String(args.proofRoot) : undefined,
+          trackCsimp: args.trackCsimp,
+          strictZeroProp: args.strictZeroProp,
+          permittedAxioms: Array.isArray(args.permittedAxioms) ? args.permittedAxioms.map(String) : undefined,
+          filePath: resolvedFile,
+          source: typeof args.source === "string" ? args.source : undefined,
+          format: args.format === "markdown" ? "markdown" : "json",
+          index: this.ileanIndex,
+        });
+        return args.format === "markdown" ? res.summary : JSON.stringify(res, null, 2);
+      }
+
+      case "lean_proof_clones": {
+        const rawFile = args.filePath || args.path || args.file || args.target;
+        const resolvedFile = rawFile
+          ? (path.isAbsolute(String(rawFile)) ? String(rawFile) : path.resolve(this.projectRoot, String(rawFile)))
+          : undefined;
+        if (!resolvedFile && typeof args.source !== "string") {
+          throw new Error("Missing required argument: 'filePath'");
+        }
+        const res = LeanProofCloneEngine.execute({
+          filePath: resolvedFile,
+          source: typeof args.source === "string" ? args.source : undefined,
+          minNodes: args.minNodes !== undefined ? Number(args.minNodes) : undefined,
+          minOccurrences: args.minOccurrences !== undefined ? Number(args.minOccurrences) : undefined,
+          synthesizeHelper: args.synthesizeHelper,
+          format: args.format === "markdown" ? "markdown" : "json",
+        });
+        return args.format === "markdown" ? res.summary : JSON.stringify(res, null, 2);
+      }
+
+      case "lean_kernel_whnf_hotspots": {
+        const rawFile = args.filePath || args.path || args.file || args.target;
+        const resolvedFile = rawFile
+          ? (path.isAbsolute(String(rawFile)) ? String(rawFile) : path.resolve(this.projectRoot, String(rawFile)))
+          : undefined;
+        if (!resolvedFile && typeof args.source !== "string") {
+          throw new Error("Missing required argument: 'filePath'");
+        }
+        const res = LeanKernelWHNFHotspotEngine.execute({
+          filePath: resolvedFile,
+          source: typeof args.source === "string" ? args.source : undefined,
+          symbol: args.symbol ? String(args.symbol) : undefined,
+          mpzThreshold: args.mpzThreshold !== undefined ? Number(args.mpzThreshold) : undefined,
+          format: args.format === "markdown" ? "markdown" : "json",
+        });
+        return args.format === "markdown" ? res.summary : JSON.stringify(res, null, 2);
       }
 
       default:
@@ -7736,11 +7990,11 @@ export class McpServer {
    * modules resolve; the failure text carries a [hint] when the error is an
    * environment error (`unknown module prefix`, `unknown package`).
    */
-  private runLeanStdin(
+  private async runLeanStdin(
     code: string,
     context: LeanContext | undefined = this.leanContext,
     timeoutMsArg?: unknown
-  ): string {
+  ): Promise<string> {
     const invocation = planLeanInvocation(this.projectRoot, ["--stdin"], context);
     const unavailable = leanContextUnavailable(invocation);
     if (unavailable) return unavailable;
@@ -7748,38 +8002,94 @@ export class McpServer {
     const defaultTimeoutMs =
       Number.isInteger(rawDefaultTimeout) && rawDefaultTimeout >= 1000 ? rawDefaultTimeout : 15000;
     const timeoutMs = clampInt(timeoutMsArg, 1000, 120000, defaultTimeoutMs);
-    try {
-      const out = execFileSync(invocation.command, invocation.args, {
-        input: code,
-        cwd: invocation.cwd,
-        env: leanInvocationEnv(invocation),
-        maxBuffer: 1024 * 1024,
-        encoding: "utf-8",
-        stdio: ["pipe", "pipe", "pipe"],
-        timeout: timeoutMs,
-      });
-      return out.trim() || "No output";
-    } catch (err: any) {
-      const timedOut =
-        err?.code === "ETIMEDOUT" ||
-        Boolean(err?.killed) ||
-        String(err?.signal || "") === "SIGTERM" ||
-        /ETIMEDOUT|timed out/i.test(String(err?.message || ""));
-      const combined = `${err.stdout || ""}${err.stderr || ""}` || String(err.message || err);
-      if (timedOut) {
-        return (
-          `Error: timeout_expired after ${timeoutMs}ms (${err.message || "Lean stdin execution timed out"})\n` +
-          `Output: ${err.stdout || ""}\n` +
-          `Error Output: ${err.stderr || ""}\n` +
-          `[hint] Increase timeoutMs (up to 120000ms) or LEAN_RUN_CODE_TIMEOUT_MS, or bound elaboration with ` +
-          `\`set_option maxHeartbeats 400000\` / \`set_option maxRecDepth 4096\`.` +
-          `${explainLeanFailure(combined, invocation)}`
-        );
-      }
-      return `Error: ${err.message || String(err)}\nOutput: ${err.stdout || ""}\nError Output: ${err.stderr || ""}${explainLeanFailure(combined, invocation)}`;
-    }
-  }
 
+    return await new Promise<string>((resolve) => {
+      let stdout = "";
+      let stderr = "";
+      let outputBytes = 0;
+      let timedOut = false;
+      let outputLimitExceeded = false;
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      let killTimer: NodeJS.Timeout | undefined;
+      const maxBuffer = 1024 * 1024;
+      let child: ChildProcess;
+
+      const finish = (result: string) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (killTimer) clearTimeout(killTimer);
+        resolve(result);
+      };
+      const signalProcessGroup = (signal: NodeJS.Signals) => {
+        try {
+          if (child.pid !== undefined) process.kill(-child.pid, signal);
+          else child.kill(signal);
+        } catch {
+          try { child.kill(signal); } catch { /* already exited */ }
+        }
+      };
+      const onOutput = (target: "stdout" | "stderr", chunk: Buffer) => {
+        outputBytes += chunk.length;
+        if (outputBytes > maxBuffer) {
+          outputLimitExceeded = true;
+          signalProcessGroup("SIGKILL");
+          return;
+        }
+        if (target === "stdout") stdout += chunk.toString("utf-8");
+        else stderr += chunk.toString("utf-8");
+      };
+
+      try {
+        child = spawn(invocation.command, invocation.args, {
+          cwd: invocation.cwd,
+          env: leanInvocationEnv(invocation),
+          stdio: ["pipe", "pipe", "pipe"],
+          // Lake can spawn Lean; own the process group so the timeout bounds
+          // both the shim and its compiler child.
+          detached: true,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        finish(`Error: ${message}${explainLeanFailure(message, invocation)}`);
+        return;
+      }
+
+      timer = setTimeout(() => {
+        timedOut = true;
+        signalProcessGroup("SIGTERM");
+        killTimer = setTimeout(() => signalProcessGroup("SIGKILL"), 500);
+      }, timeoutMs);
+      child.stdout?.on("data", (chunk: Buffer) => onOutput("stdout", chunk));
+      child.stderr?.on("data", (chunk: Buffer) => onOutput("stderr", chunk));
+      child.on("error", (err) => {
+        const message = err.message;
+        finish(`Error: ${message}${explainLeanFailure(message, invocation)}`);
+      });
+      child.on("close", (exitCode, signal) => {
+        const combined = `${stdout}${stderr}`;
+        if (timedOut) {
+          finish(
+            `Error: timeout_expired after ${timeoutMs}ms (${invocation.command} ${invocation.args.join(" ")} timed out)\n` +
+            `Output: ${stdout}\nError Output: ${stderr}\n` +
+            `[hint] Increase timeoutMs (up to 120000ms) or LEAN_RUN_CODE_TIMEOUT_MS, or bound elaboration with ` +
+            `\`set_option maxHeartbeats 400000\` / \`set_option maxRecDepth 4096\`.` +
+            `${explainLeanFailure(combined, invocation)}`
+          );
+        } else if (outputLimitExceeded) {
+          finish(`Error: Lean stdin output exceeded ${maxBuffer} bytes\nOutput: ${stdout}\nError Output: ${stderr}`);
+        } else if (exitCode !== 0) {
+          const status = signal ? `signal ${signal}` : `exit code ${exitCode}`;
+          finish(`Error: Lean stdin failed with ${status}\nOutput: ${stdout}\nError Output: ${stderr}${explainLeanFailure(combined, invocation)}`);
+        } else {
+          finish(stdout.trim() || "No output");
+        }
+      });
+      child.stdin?.on("error", () => { /* close event reports compiler status */ });
+      child.stdin?.end(code, "utf-8");
+    });
+  }
   /** One scratch-file run of a synthesized harness (v1 slice or a v2 candidate). */
   private async runCesHarness(
     harness: string,
@@ -8007,6 +8317,10 @@ export class McpServer {
       error: { code, message },
     };
     this.sendResponse(errRes, useContentLength);
+  }
+
+  public verifyKernelAxioms(symbol: string, rawOutput: string, permittedAxioms?: string[]): string {
+    return verifyKernelAxioms(symbol, rawOutput, permittedAxioms).summary;
   }
 
   public dispose(): void {
