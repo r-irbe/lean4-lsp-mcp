@@ -522,6 +522,83 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
             assert.deepEqual(report.recommendations.map(({ tactic }) => tactic), expected, proof);
         }
 
+        const scopeDir = fs.mkdtempSync(path.join(os.tmpdir(), "altproof-scope-"));
+        try {
+            const filePath = path.join(scopeDir, "Scope.lean");
+            const proof = "  List.mem_cons_self";
+            const later = [
+                "/-- False and later case arms are not evidence about the previous declaration. -/",
+                "@[simp]",
+                "private theorem later (h : False) : False := by",
+                "  cases true with",
+                "  | false => exact h",
+                "  | true => exact h",
+            ];
+            fs.writeFileSync(filePath, [
+                "theorem scopeFixture (x : Nat) (xs : List Nat) : x \u2208 x :: xs :=",
+                proof,
+                ...later,
+            ].join("\n"));
+            const advise = (args) => server.executeTool("lean_altproof", {
+                goal: "x \u2208 x :: xs", format: "json", ...args,
+            }).then(JSON.parse);
+            const scoped = await advise({ filePath, line: 2 });
+            const isolated = await advise({ proof });
+            assert.equal(scoped.features.hasAbs, false, "Adjacent case arms do not produce an absolute-value feature");
+            assert.equal(scoped.features.hasNegOrContra, false, "Adjacent declarations and docstrings do not produce contradiction features");
+            assert.deepEqual(scoped, isolated, "A source-backed request matches the isolated proof");
+            const sourceArgs = { filePath, line: 2, goal: "x \u2208 x :: xs", format: "json" };
+            assert.deepEqual(JSON.parse(await server.executeTool("lean_goal", { ...sourceArgs, target: "altproof" })), isolated);
+            assert.deepEqual(JSON.parse(await server.executeTool("lean_metrics", { ...sourceArgs, action: "altproof" })), isolated);
+
+            const structuralRules = [
+                ["macro_rules", "  | `(scope_probe) => `(#check (fun h : False => h))"],
+                ["elab_rules : command", "  | `(scope_probe) => do elabCommand (\u2190 `(#check (fun h : False => h)))"],
+            ];
+            const ruleReports = [];
+            for (const [command, arm] of structuralRules) {
+                const fixture = ["import Lean", "open Lean Elab Command", 'syntax "scope_probe" : command',
+                    "theorem scopeFixture (x : Nat) (xs : List Nat) : x \u2208 x :: xs :=", proof, command, arm];
+                fs.writeFileSync(filePath, fixture.join("\n"));
+                ruleReports.push([command, await advise({ filePath, line: 5 })]);
+            }
+            assert.deepEqual(ruleReports, structuralRules.map(([command]) => [command, isolated]),
+                "Adjacent macro and elaborator rule bodies do not affect the proof report");
+
+            const localArms = [
+                "    cases b with",
+                "    /- comment",
+                "private theorem phantom : True := by",
+                "    -/",
+                "    | false => rfl",
+                "    | true => rfl",
+            ];
+            fs.writeFileSync(filePath, [
+                "namespace Example",
+                "  theorem scopeFixture (b : Bool) : b = b := by",
+                ...localArms,
+                ...later.map((line) => "  " + line),
+                "end Example",
+            ].join("\r\n"));
+            assert.deepEqual(await advise({ filePath, line: 3 }), await advise({ proof: localArms.join("\n") }),
+                "Indented declarations preserve real local case arms and ignore command-shaped block comment text");
+            const override = "by bv_decide";
+            assert.deepEqual(await advise({ filePath, line: 3, proof: override }), await advise({ proof: override }),
+                "Explicit proof overrides the source window");
+
+            const arrayBody = ["def scopeFixture : Array Nat :=", "#[3]"].join("\n");
+            fs.writeFileSync(filePath, arrayBody + "\n#check (fun h : False => h)\n");
+            assert.deepEqual(await advise({ filePath, line: 1 }), await advise({ proof: arrayBody }),
+                "An array literal continues the declaration, and a following hash command stops it");
+
+            const stringBody = ['def scopeFixture : String := "first', "private theorem phantom", 'last"'].join("\n");
+            fs.writeFileSync(filePath, stringBody + "\n#check (fun h : False => h)\n");
+            assert.deepEqual(await advise({ filePath, line: 1 }), await advise({ proof: stringBody }),
+                "Masked multiline string lines remain part of the original declaration");
+        } finally {
+            fs.rmSync(scopeDir, { recursive: true, force: true });
+        }
+
         // 10c. Multiline LSP goal turnstile isolation (hypotheses before |- do not bleed into target conclusion)
         const multilineGoal = [
             "s : Finset Nat",

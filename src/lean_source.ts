@@ -1,5 +1,9 @@
 // Source masking preserves UTF-16 offsets, including nested comments and strings.
 export function stripLeanCommentsAndStrings(src: string): string {
+  return maskLeanSource(src, " ");
+}
+
+function maskLeanSource(src: string, stringFill: string): string {
   const out: string[] = [];
   let i = 0;
   let depth = 0;
@@ -15,18 +19,59 @@ export function stripLeanCommentsAndStrings(src: string): string {
     } else if (pair === "--") {
       while (i < src.length && src[i] !== "\n") { out.push(" "); i++; }
     } else if (src[i] === '"') {
-      out.push(" "); i++;
+      out.push(stringFill); i++;
       while (i < src.length && src[i] !== '"') {
-        if (src[i] === "\\" && i + 1 < src.length) { out.push("  "); i += 2; }
-        else { out.push(src[i] === "\n" ? "\n" : " "); i++; }
+        if (src[i] === "\\" && i + 1 < src.length) {
+          out.push(stringFill, src[i + 1] === "\n" ? "\n" : stringFill); i += 2;
+        } else { out.push(src[i] === "\n" ? "\n" : stringFill); i++; }
       }
-      if (i < src.length) { out.push(" "); i++; }
+      if (i < src.length) { out.push(stringFill); i++; }
     } else { out.push(src[i]); i++; }
   }
   return out.join("");
 }
 
 const COMMAND = /(?:^|\n)\s*(?:@\[[^\n]*\]\s*)*(?:(?:private|protected|public|noncomputable|scoped)\s+)*(?:theorem|lemma|def|abbrev|axiom|example|instance|structure|class|inductive|namespace|section|end|attribute|set_option|import|open|export|syntax|macro|elab|variable|include|omit)\b|(?:^|\n)\s*#/;
+
+const DECLARATION_WORDS = "theorem|lemma|def|abbrev|opaque|axiom|example|instance|structure|class|inductive";
+const OTHER_COMMAND_WORDS = "namespace|section|end|mutual|attribute|set_option|import|open|export|syntax|macro|elab"
+  + "|macro_rules|elab_rules|variable|include|omit|universe|universes|initialize|builtin_initialize"
+  + "|notation|infix|infixl|infixr|prefix|postfix";
+const PROOF_WINDOW_COMMAND = new RegExp(
+  String.raw`^\s*(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|public|noncomputable|partial|unsafe|scoped|local|meta)\s+)*`
+    + String.raw`(?:(${DECLARATION_WORDS})|(?:${OTHER_COMMAND_WORDS}))\b|^\s*#(?!\[)`
+);
+
+/** Preserve the bounded cursor-forward window, ending at the next peer Lean command. */
+export function extractLeanProofWindow(source: string, line: number): string {
+  const lines = source.split(/\r?\n/);
+  const start = Math.trunc(line) - 1;
+  if (start < 0 || start >= lines.length) return "";
+  let end = Math.min(lines.length, start + 25);
+  // String lines retain a non-whitespace marker so they cannot look like trailing comments.
+  const masked = maskLeanSource(lines.slice(0, end).join("\n"), "\0").split("\n");
+  const indent = (text: string) => text.length - text.trimStart().length;
+
+  // A local command in a nested term must not set the declaration's indentation.
+  let declarationIndent = 0;
+  for (let i = start; i >= 0; i--) {
+    if (PROOF_WINDOW_COMMAND.exec(masked[i])?.[1]) {
+      declarationIndent = indent(masked[i]);
+      break;
+    }
+  }
+
+  for (let i = start + 1; i < end; i++) {
+    const row = masked[i];
+    if (indent(row) <= declarationIndent && (PROOF_WINDOW_COMMAND.test(row) || row.trimStart().startsWith("@["))) {
+      end = i;
+      break;
+    }
+  }
+  // Trailing comments may document a command beyond the 25-line window.
+  while (end > start + 1 && !masked[end - 1].trim()) end--;
+  return lines.slice(start, end).join("\n");
+}
 
 /** Conservative: unsupported proof shapes are rejected, never repaired heuristically. */
 export function isWholeTheoremProof(source: string, start: number, end: number, name: string): boolean {
