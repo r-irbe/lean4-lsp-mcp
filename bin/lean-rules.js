@@ -10,7 +10,7 @@
 // RULE_COMPILE_WARNING, never a crash.
 //
 // Usage:
-//   lean-rules [files-or-dirs...] [--profile default|sair|all] [--rules <dir>]... [--config lean-project.toml] [--json] [--min-severity warning|error]
+//   lean-rules [files-or-dirs...] [--profile default|kernel|all] [--rules <dir>]... [--config lean-project.toml] [--json] [--min-severity warning|error]
 //   (both `--flag value` and `--flag=value` forms are accepted; with no
 //    positional targets, scans the current directory recursively for *.lean)
 // Exit codes: 0 = no findings at or above the severity floor, 1 = findings,
@@ -23,10 +23,10 @@ import yaml from "js-yaml";
 import { parseToml, findConfig, checkArchitecture } from "./lean-architecture.mjs";
 
 const SEVERITY_ORDER = { hint: 0, info: 1, warning: 2, error: 3 };
-const VALID_PROFILES = new Set(["core", "default", "sair", "fluid-pde", "p2m", "all"]);
+const VALID_PROFILES = new Set(["core", "default", "kernel", "sair", "fluid-pde", "p2m", "all"]);
 const DEFAULT_RULES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "rules");
 const USAGE_LINE =
-  "usage: lean-rules [files-or-dirs...] [--profile core|default|sair|fluid-pde|p2m|all] [--rules <dir>]... [--config lean-project.toml] [--json] [--min-severity warning|error]";
+  "usage: lean-rules [files-or-dirs...] [--profile core|default|kernel|sair|fluid-pde|p2m|all] [--rules <dir>]... [--config lean-project.toml] [--json] [--min-severity warning|error]";
 
 export class CliUsageError extends Error {
   constructor(message) {
@@ -42,6 +42,7 @@ export function parseArgs(argv) {
     json: false,
     minSeverity: "warning",
     profile: "default",
+    profileExplicit: false,
     help: false,
   };
   let positionalOnly = false;
@@ -90,6 +91,7 @@ export function parseArgs(argv) {
     } else if (flag === "--profile") {
       const { value, nextIdx } = takeValue(flag, inlineVal, i);
       opts.profile = value.toLowerCase();
+      opts.profileExplicit = true;
       i = nextIdx;
     } else if (a.startsWith("-")) {
       throw new CliUsageError(`unknown option: ${a}`);
@@ -101,7 +103,7 @@ export function parseArgs(argv) {
     throw new CliUsageError(`unknown severity: ${opts.minSeverity}`);
   }
   if (!VALID_PROFILES.has(opts.profile)) {
-    throw new CliUsageError(`unknown profile: ${opts.profile} (expected core|default|sair|fluid-pde|p2m|all)`);
+    throw new CliUsageError(`unknown profile: ${opts.profile} (expected core|default|kernel|sair|fluid-pde|p2m|all)`);
   }
   return opts;
 }
@@ -281,7 +283,9 @@ function ruleMatchesProfile(rule, profile) {
   const eff = profile === "core" ? "default" : profile;
   if (!Array.isArray(rule.profiles) || rule.profiles.length === 0) return true;
   if (eff === "default") return false;
-  return rule.profiles.map((p) => String(p).toLowerCase()).includes(eff);
+  const profiles = rule.profiles.map((p) => String(p).toLowerCase());
+  if (eff === "sair") return profiles.includes("sair") || profiles.includes("kernel");
+  return profiles.includes(eff);
 }
 
 export function runScan({
@@ -290,11 +294,24 @@ export function runScan({
   targets,
   minSeverity = "warning",
   config = null,
-  profile = "default",
+  profile = undefined,
 }) {
-  const normalizedProfile = String(profile || "default").toLowerCase();
+  const cfgPath = config ?? findConfig(targets[0] ?? ".");
+  const cfg = cfgPath ? parseToml(fs.readFileSync(cfgPath, "utf-8")) : null;
+  const cfgDir = cfgPath ? path.dirname(cfgPath) : ".";
+  const rulesCfgProfile =
+    typeof cfg?.rules?.profile === "string" && cfg.rules.profile.trim().length > 0
+      ? cfg.rules.profile.trim()
+      : undefined;
+  const defaultCfgProfile =
+    typeof cfg?.profile?.default === "string" && cfg.profile.default.trim().length > 0
+      ? cfg.profile.default.trim()
+      : undefined;
+  const effectiveProfile =
+    profile !== undefined && profile !== null ? profile : (rulesCfgProfile ?? defaultCfgProfile ?? "default");
+  const normalizedProfile = String(effectiveProfile || "default").toLowerCase();
   if (!VALID_PROFILES.has(normalizedProfile)) {
-    throw new CliUsageError(`unknown profile: ${profile} (expected core|default|sair|fluid-pde|p2m|all)`);
+    throw new CliUsageError(`unknown profile: ${effectiveProfile} (expected core|default|kernel|sair|fluid-pde|p2m|all)`);
   }
   const dirs =
     rulesDirs ??
@@ -306,9 +323,6 @@ export function runScan({
     rules.push(...r.rules.filter((rule) => ruleMatchesProfile(rule, normalizedProfile)));
     warnings.push(...r.warnings);
   }
-  const cfgPath = config ?? findConfig(targets[0] ?? ".");
-  const cfg = cfgPath ? parseToml(fs.readFileSync(cfgPath, "utf-8")) : null;
-  const cfgDir = cfgPath ? path.dirname(cfgPath) : ".";
   if (cfg) for (const d of cfg.rules?.extra_dirs ?? []) {
     const full = path.resolve(cfgDir, d);
     if (fs.existsSync(full)) {
@@ -428,7 +442,7 @@ function main() {
     targets,
     minSeverity: opts.minSeverity,
     config: opts.config,
-    profile: opts.profile,
+    profile: opts.profileExplicit ? opts.profile : undefined,
   });
   if (opts.json) {
     console.log(JSON.stringify({ profile, ruleCount, fileCount, findings, warnings, compileWarnRules }, null, 2));

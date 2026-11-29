@@ -98,14 +98,15 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
     });
     assert(listRes && Array.isArray(listRes.result.tools), "tools list is array");
     const toolNames = listRes.result.tools.map(t => t.name);
-    assert.strictEqual(toolNames.length, 21, "Exposes exactly 21 canonical tools (15 core + 6 SOTA engines; 7 legacy duplicate wrappers retired from tools/list)");
+    assert.strictEqual(toolNames.length, 26, "Exposes 26 canonical tools including autoslim and the three graph engines");
 
     const expectedTools = [
         "lean_goal", "lean_search", "lean_blueprint", "lean_metrics", "lean_ffi", "lean_exec", "lean_resync",
         "lean_lookup_symbol", "lean_module_hierarchy", "lean_axiom_closure", "lean_navigate", "lean_diagnostics",
         "lean_server_status", "lean_decl_references", "lean_counterexample_search",
         "lean_multi_attempt", "lean_repair_proof", "lean_minimal_hypotheses",
-        "lean_profile_proof", "lean_skill_dispatch", "lean_theorem_preflight"
+        "lean_profile_proof", "lean_skill_dispatch", "lean_theorem_preflight", "lean_autoslim", "lean_tree_shake",
+        "lean_cone_query", "lean_proof_clones", "lean_kernel_whnf_hotspots"
     ];
     for (const t of expectedTools) {
         assert(toolNames.includes(t), `Includes canonical tool: ${t}`);
@@ -451,7 +452,8 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
 
 // 10. AltProof Hybrid Integration (LeanAbstractInterpreter + McpServer lean_goal/lean_metrics/lean_altproof)
 {
-    const { McpServer, LeanAbstractInterpreter } = await import("../src/index.ts");
+    const { McpServer, LeanAbstractInterpreter, ALTPROOF_ROUTE_TABLE } = await import("../src/index.ts");
+    assert.strictEqual(ALTPROOF_ROUTE_TABLE.length, 20, "ALTPROOF_ROUTE_TABLE exposes all 20 canonical routes");
     const interp = new LeanAbstractInterpreter();
 
     // 10a. Pointwise sum monotonicity (finset_mono) + static Nat certificate
@@ -494,6 +496,20 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
         const parsedMetrics = JSON.parse(jsonViaMetrics);
         assert.strictEqual(parsedMetrics.bestTactic, "channel_fields", "lean_metrics action=altproof recommends channel_fields");
 
+        // Check the executable AltProof routes against the same proof shapes as the CLI.
+        const parityCases = [
+            ["\u22a2 (17 : Nat) % 3 = 2", "by decide +kernel", ["kernel_decide"]],
+            ["a b c : Alpha\nhab : a = b\nhbc : b = c\n\u22a2 f a = f c", "by rw [hab, hbc]", ["eqsat_rw"]],
+            ["p q r : Prop\nhp : p\nhpq : p \u2192 q\nhqr : q \u2192 r\n\u22a2 r", "by apply hqr; apply hpq; exact hp", ["backchain", "solve_by_elim"]],
+            ["x : Nat\n\u22a2 x = x", "by rfl", []],
+        ];
+        for (const [goal, proof, expected] of parityCases) {
+            const report = JSON.parse(await server.executeTool("lean_goal", {
+                target: "altproof", goal, proof, format: "json",
+            }));
+            assert.deepEqual(report.recommendations.map(({ tactic }) => tactic), expected, proof);
+        }
+
         // 10c. Multiline LSP goal turnstile isolation (hypotheses before |- do not bleed into target conclusion)
         const multilineGoal = [
             "s : Finset Nat",
@@ -531,6 +547,32 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
         const parsedLive = JSON.parse(liveSessionJson);
         assert.strictEqual(parsedLive.bestTactic, "finset_mono", "Live LSP goal fetched via lakeManager.getGoal and dispatched to finset_mono");
         assert.strictEqual(parsedLive.features.hasFinsetNonneg, false, "Turnstile isolation holds on fenced LSP getGoal output");
+
+        // 10f. AltProof v0.5.0+ double-sum calc_ring_sum, Kronecker-delta Finset.sum_ite_eq, eqsat_rw, contra_direct, and Lean 4.34 hygiene
+        const dblSumReport = interp.analyzeAltProof(
+            "|- Finset.sum s (fun i => Finset.sum t (fun j => f i * g j)) = (Finset.sum s f) * (Finset.sum t g)",
+            "  rw [Finset.sum_comm]"
+        );
+        assert.strictEqual(dblSumReport.bestTactic, "calc_ring_sum", "Double-sum commutation selects calc_ring_sum ahead of sum_congr_ring");
+
+        const kroneckerReport = interp.analyzeAltProof(
+            "|- Finset.sum s (fun i => if i = j then f i else 0) = f j",
+            "  rw [Finset.sum_eq_single j]\n  if h : j = j then simp else simp"
+        );
+        assert(kroneckerReport.bestTactic && kroneckerReport.bestTactic.includes("Finset.sum_ite_eq"), "Kronecker-delta sum selects Finset.sum_ite_eq collapse");
+
+        const eqsatReport = interp.analyzeAltProof(
+            "a b : Alpha |- f (g a) = f b",
+            "  push_neg\n  eqsat_rw [h1, h2]"
+        );
+        assert(eqsatReport.recommendations.some((r) => r.tactic === "eqsat_rw"), "Recommends eqsat_rw on pure congruence goal");
+        assert(eqsatReport.staticCertificates.some((c) => c.operator === "push_neg"), "Flags deprecated push_neg under Lean 4.34");
+
+        const contraReport = interp.analyzeAltProof(
+            "P Q : Prop |- Not P -> P -> Q",
+            "  by_contra h"
+        );
+        assert.strictEqual(contraReport.bestTactic, "contra_direct", "Contradiction redirect selects contra_direct");
     } finally {
         server.getLakeManager().dispose();
     }
@@ -576,6 +618,62 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
         child.stdin.end();
         child.kill("SIGTERM");
         console.log("  - bin/lean-lsp-mcp.js stdio entrypoint (fresh dist/index.js): PASS");
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+}
+
+// 12. The launcher prefers compiled code under node_modules and editable source elsewhere.
+{
+    const { spawnSync } = await import("node:child_process");
+    const bin = path.resolve(import.meta.dirname, "../bin/lean-lsp-mcp.js");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-launch-layout-"));
+    try {
+        for (const [layout, installed, hoisted, withDist, withDependencies, expected] of [
+            ["hoisted", true, true, true, true, "dist"],
+            ["nested", true, false, true, true, "dist"],
+            ["editable", false, false, true, true, "source"],
+            ["missing-dist", true, false, false, true, /missing dist\/index\.js/],
+            ["installed-missing-deps", true, false, true, false, /Missing runtime dependencies\. Reinstall lean4-lsp-mcp\./],
+            ["missing-deps", false, false, true, false, /Failed to bootstrap node_modules/],
+        ]) {
+            const consumer = path.join(tmp, layout);
+            const pkg = installed ? path.join(consumer, "node_modules/lean4-lsp-mcp") : consumer;
+            for (const dir of ["bin", "src", "dist"]) fs.mkdirSync(path.join(pkg, dir), { recursive: true });
+            const launcher = path.join(pkg, "bin/lean-lsp-mcp.js");
+            fs.copyFileSync(bin, launcher);
+            fs.writeFileSync(path.join(pkg, "package.json"), '{"type":"module"}');
+            fs.writeFileSync(path.join(pkg, "src/index.ts"), 'const entry: string = "source"; console.log(entry);');
+            if (withDist) {
+                const dist = path.join(pkg, "dist/index.js");
+                fs.writeFileSync(dist, 'export function main() { console.log("dist"); }');
+                fs.utimesSync(dist, new Date(0), new Date(0));
+            }
+            if (withDependencies) {
+                const deps = path.join(hoisted ? consumer : pkg, "node_modules");
+                for (const name of ["@modelcontextprotocol/sdk", "js-yaml"]) {
+                    const dep = path.join(deps, name);
+                    fs.mkdirSync(dep, { recursive: true });
+                    fs.writeFileSync(path.join(dep, "package.json"), '{"main":"index.js"}');
+                    fs.writeFileSync(path.join(dep, "index.js"), "");
+                }
+            }
+            const result = spawnSync(process.execPath, [launcher], {
+                cwd: consumer, env: { ...process.env, PATH: "" }, encoding: "utf8", timeout: 5000,
+            });
+            assert.ifError(result.error);
+            if (expected instanceof RegExp) {
+                assert.equal(result.status, 1, `${layout}: ${result.stderr}`);
+                assert.match(result.stderr, expected, layout);
+                assert.equal(result.stdout, "", layout);
+                if (installed) assert.doesNotMatch(result.stderr, /Bootstrapping/, layout);
+            } else {
+                assert.equal(result.status, 0, `${layout}: ${result.stderr}`);
+                assert.equal(result.stdout.trim(), expected, layout);
+                assert.equal(result.stderr, "", layout);
+            }
+        }
+        console.log("  - bin/lean-lsp-mcp.js installed and editable layouts: PASS");
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
