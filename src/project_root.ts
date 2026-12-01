@@ -131,7 +131,8 @@ export function leanEnvironmentFingerprint(
   command: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
-  context?: LeanContext
+  context?: LeanContext,
+  analyzerIdentity?: LeanCompilerIdentity
 ): string {
   const pin = walkUp(root, TOOLCHAIN_MARKERS);
   let toolchain = "";
@@ -144,6 +145,7 @@ export function leanEnvironmentFingerprint(
   return createHash("sha256").update(JSON.stringify({
     root: path.resolve(root), command, args, pin: pin?.dir, toolchain, context, manifest,
     compiler: context ? captureLeanCompilerIdentity(context.compilerPath) : undefined,
+    analyzerIdentity,
     // Implicit invocations still depend on these inherited selection inputs.
     path: context ? undefined : env.PATH,
     elan: context ? undefined : env.ELAN_TOOLCHAIN,

@@ -18,6 +18,7 @@ import {
   resolveProjectRoot,
   isLakeRoot,
   leanEnvironmentFingerprint,
+  captureLeanCompilerIdentity,
   leanInvocationEnv,
   explainLeanVersion,
   validateLeanContext,
@@ -3463,7 +3464,7 @@ export class FileWorkerManager {
       path.resolve(__dirname, "../bin/lean-analyzer"),
       path.join(os.homedir(), ".local", "bin", "lean-analyzer"),
       path.resolve(__dirname, "../../lean-analyzer/target/release/lean-analyzer"),
-    ].filter(Boolean);
+    ].filter(Boolean).map((p) => path.resolve(p));
     const analyzerBin = analyzerBinCandidates.find((p) => fs.existsSync(p)) || null;
     const useAnalyzerLsp =
       process.env.LEAN_ANALYZER_LSP === "1" || (lakeLocked && analyzerBin !== null);
@@ -3481,7 +3482,12 @@ export class FileWorkerManager {
     const command = explicit?.command ?? (useAnalyzerLsp && analyzerBin ? analyzerBin : brokerScript ? "python3" : "lake");
     const args = explicit?.args ?? (useAnalyzerLsp && analyzerBin ? ["lsp", "--mode=auto"]
       : brokerScript ? [brokerScript, "attach", "--root", leanRoot] : ["serve"]);
-    const environmentFingerprint = leanEnvironmentFingerprint(leanRoot, command, args, process.env, explicit?.context);
+    // Check the file before reusing the process: replacing a binary at the
+    // same path does not change the running worker's executable.
+    const analyzerIdentity = useAnalyzerLsp && analyzerBin ? captureLeanCompilerIdentity(analyzerBin) : undefined;
+    const environmentFingerprint = leanEnvironmentFingerprint(
+      leanRoot, command, args, process.env, explicit?.context, analyzerIdentity,
+    );
     if (session?.child?.exitCode === null && session.environmentFingerprint === environmentFingerprint) {
       session.lastActiveMs = Date.now();
       return session;

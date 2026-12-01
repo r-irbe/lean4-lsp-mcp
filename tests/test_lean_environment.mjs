@@ -94,6 +94,51 @@ try {
     mock.restoreAll(); syncBuiltinESMExports();
   });
 
+  await test("same-path native analyzer replacement invalidates the live worker", async () => {
+    const root = project("native-analyzer");
+    const binary = path.join(root, "lean-analyzer");
+    fs.writeFileSync(binary, "old", { mode: 0o755 });
+    fs.utimesSync(binary, 1_700_000_000, 1_700_000_000);
+    const previousAnalyzer = process.env.LEAN_ANALYZER_BIN;
+    process.env.LEAN_ANALYZER_BIN = binary;
+    process.env.LEAN_ANALYZER_LSP = "1";
+    const spawned = [];
+    mock.method(cp, "spawn", (command, args) => {
+      const fake = child();
+      spawned.push({ ...fake, command, args });
+      return fake.value;
+    });
+    syncBuiltinESMExports();
+    try {
+      const workers = manager(root);
+      const first = await workers.ensureSession(root);
+      assert.equal(await workers.ensureSession(root), first);
+      assert.equal(spawned.length, 1);
+      assert.equal(spawned[0].command, binary);
+      assert.deepEqual(spawned[0].args, ["lsp", "--mode=auto"]);
+      const old = fs.statSync(binary);
+      const replacement = binary + ".next";
+      fs.writeFileSync(replacement, "new", { mode: 0o755 });
+      fs.utimesSync(replacement, old.atime, old.mtime);
+      fs.renameSync(replacement, binary);
+      const replacementStat = fs.statSync(binary);
+      assert.equal(replacementStat.size, old.size);
+      assert.equal(replacementStat.mtimeMs, old.mtimeMs);
+      const fresh = await workers.ensureSession(root);
+      assert.notEqual(fresh, first, "same path must not hide a replacement");
+      assert.equal(await workers.ensureSession(root), fresh);
+      assert.equal(spawned.length, 2);
+      assert.equal(spawned[0].value.kill.mock.callCount(), 1);
+      spawned[0].value.emit("exit", 0);
+      assert.equal(workers.sessions.get(root), fresh);
+    } finally {
+      if (previousAnalyzer === undefined) delete process.env.LEAN_ANALYZER_BIN;
+      else process.env.LEAN_ANALYZER_BIN = previousAnalyzer;
+      delete process.env.LEAN_ANALYZER_LSP;
+      mock.restoreAll(); syncBuiltinESMExports();
+    }
+  });
+
   await test("resync caller namespaces explicit compiler and module-root changes, and missing admission is unavailable", async () => {
     const root = path.join(base, "context-session");
     fs.mkdirSync(root);
