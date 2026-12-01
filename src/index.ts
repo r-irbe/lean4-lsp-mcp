@@ -44,6 +44,7 @@ import {
 } from "./navigation.ts";
 import { runKernelCensus } from "./kernel_census.ts";
 import { formatTreeShakeMarkdown, runLeanTreeShake } from "./tree_shake.ts";
+import { prepareSuperoptReplay, SUPEROPT_REPLAY_LEAN_VERSION, SUPEROPT_REPLAY_SYMBOL } from "./superopt_replay.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -439,6 +440,30 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
     annotations: {
       readOnlyHint: true,
     },
+  },
+  {
+    name: "lean_superopt_replay",
+    description: "Kernel replay for compact closed Nat square proposals with admitted Lean 4.33.1 and ProofReplay.CompactReplay. Reports the checked equality and axiom closure.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        proposal: { type: "object", description: "A closed square proposal in lean-kernel-superopt.proposal.v1 format" },
+        irEvidence: {
+          type: "object",
+          description: "Optional exact IR bundle, source, configuration, and original export to bind to the replay",
+          properties: {
+            bundleJson: { type: "string", description: "Canonical JSON used to compute the proposal's IR digest" },
+            source: { type: "string" },
+            config: { type: "string" },
+            exportNdjson: { type: "string" },
+          },
+          required: ["bundleJson", "source", "config", "exportNdjson"],
+        },
+        timeoutMs: { type: "integer", description: "Replay timeout in milliseconds" },
+      },
+      required: ["proposal"],
+    },
+    annotations: { readOnlyHint: true },
   },
   {
     name: "lean_navigate",
@@ -5889,6 +5914,24 @@ export class McpServer {
         return out.trim() || `${symbol}: no axiom output (is the symbol in scope? pass the declaring module via 'module')`;
       }
 
+      case "lean_superopt_replay": {
+        if (this.leanContext?.targetVersion !== SUPEROPT_REPLAY_LEAN_VERSION) {
+          throw new Error(`environment_unavailable: admit Lean ${SUPEROPT_REPLAY_LEAN_VERSION} and ProofReplay.CompactReplay`);
+        }
+        const replay = prepareSuperoptReplay(args.proposal, args.irEvidence);
+        const output = await this.runLeanStdin(replay.leanSource, this.leanContext, args.timeoutMs, 30000);
+        const gate = verifyKernelAxioms(SUPEROPT_REPLAY_SYMBOL, output);
+        return JSON.stringify({
+          checked: gate.checked, passed: gate.passed, axioms: gate.axioms,
+          direction: replay.direction, certificate_sha256: replay.traceDigest,
+          candidate_source_sha256: replay.candidateSourceDigest,
+          scope: "closed_square_equality", ir_provenance_checked: replay.ir !== undefined,
+          ...(replay.ir ? { ir_bundle_sha256: replay.ir.bundleSha256, ir_root_expr_id: replay.ir.rootExprId } : {}),
+          source_export_rebuilt: false,
+          promotion_eligible: false, diagnostics: output,
+        });
+      }
+
       case "lean_diagnostics": {
         const filePath = args.filePath || args.path || args.file;
         if (!filePath) {
@@ -8435,7 +8478,7 @@ export class McpServer {
     const ceiling = Math.max(1000, maxTimeoutMs);
     const timeoutMs = clampInt(timeoutMsArg, 1000, ceiling, defaultTimeoutMs);
 
-    if (invocation.via === "explicit" || Boolean((execFileSync as any)?.mock)) {
+    if (Boolean((execFileSync as any)?.mock)) {
       try {
         const out = execFileSync(invocation.command, invocation.args, {
           input: code,

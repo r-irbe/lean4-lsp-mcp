@@ -98,7 +98,7 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
     });
     assert(listRes && Array.isArray(listRes.result.tools), "tools list is array");
     const toolNames = listRes.result.tools.map(t => t.name);
-    assert.strictEqual(toolNames.length, 26, "Exposes 26 canonical tools including autoslim and the three graph engines");
+    assert.strictEqual(toolNames.length, 27, "Exposes 27 canonical tools including autoslim, the three graph engines, and lean_superopt_replay");
 
     const expectedTools = [
         "lean_goal", "lean_search", "lean_blueprint", "lean_metrics", "lean_ffi", "lean_exec", "lean_resync",
@@ -106,7 +106,7 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
         "lean_server_status", "lean_decl_references", "lean_counterexample_search",
         "lean_multi_attempt", "lean_repair_proof", "lean_minimal_hypotheses",
         "lean_profile_proof", "lean_skill_dispatch", "lean_theorem_preflight", "lean_autoslim", "lean_tree_shake",
-        "lean_cone_query", "lean_proof_clones", "lean_kernel_whnf_hotspots"
+        "lean_cone_query", "lean_proof_clones", "lean_kernel_whnf_hotspots", "lean_superopt_replay"
     ];
     for (const t of expectedTools) {
         assert(toolNames.includes(t), `Includes canonical tool: ${t}`);

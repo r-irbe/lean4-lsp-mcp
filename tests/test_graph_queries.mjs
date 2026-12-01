@@ -42,6 +42,31 @@ test("verifyKernelAxioms: handles theorems depending on no axioms", () => {
   assert.match(res.summary, /\[KERNEL AXIOM GATE PASSED\]/);
 });
 
+test("verifyKernelAxioms: requires one successful result for the exact theorem", () => {
+  const clean = "'Target' does not depend on any axioms";
+  const unverified = [
+    "",
+    "warning: unrelated code [propext]",
+    "'Other' does not depend on any axioms",
+    "Error: unknown constant Target",
+    `<stdin>:1:0: error: failed to load module\n${clean}`,
+    `'Target' depends on axioms: [Candidate.oracle]\n${clean}`,
+  ];
+  for (const output of unverified) {
+    const result = verifyKernelAxioms("Target", output);
+    assert.equal(result.checked, false, output);
+    assert.equal(result.passed, false, output);
+    assert.match(result.summary, /KERNEL AXIOM GATE UNVERIFIED/);
+  }
+  const tainted = verifyKernelAxioms(
+    "Target",
+    "'Other' does not depend on any axioms\n'Target' depends on axioms: [Candidate.oracle]",
+  );
+  assert.equal(tainted.checked, true);
+  assert.equal(tainted.passed, false);
+  assert.deepEqual(tainted.uncertified, ["Candidate.oracle"]);
+});
+
 test("verifyKernelAxioms: rejects Lean.ofReduceBool (native_decide / bv_decide)", () => {
   const badOut = "'badThm' depends on axioms: [propext, Lean.ofReduceBool]";
   const res = verifyKernelAxioms("badThm", badOut);
@@ -121,6 +146,17 @@ test("LeanConeQueryEngine: computes clean runtime cone and proof cone", () => {
   // Verify @[csimp] twin tracking
   assert.equal(res.csimpTwins.length, 1);
   assert.equal(res.csimpTwins[0].twin, "compute_twin");
+});
+
+test("LeanConeQueryEngine: an unrelated axiom result leaves the verdict unverified", () => {
+  const result = LeanConeQueryEngine.execute({
+    runtimeRoot: "compute",
+    proofRoot: "compute_correct",
+    source: CLEAN_CONE_FIXTURE,
+    runLeanStdin: () => "'Other' does not depend on any axioms",
+  });
+  assert.equal(result.axiomClosure.status, "SKIPPED");
+  assert.equal(result.verdict, "UNVERIFIED");
 });
 
 test("LeanConeQueryEngine: detects Prop leakage into runtime computation cone", () => {

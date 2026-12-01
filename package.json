@@ -126,6 +126,13 @@
         "network": false
       },
       {
+        "name": "lean_superopt_replay",
+        "description": "Kernel replay for compact closed Nat square proposals",
+        "access": "exec",
+        "scope": "isolated_process",
+        "network": false
+      },
+      {
         "name": "lean_diagnostics",
         "description": "Live compiler, linter, Goedel-Prover-V2 <error> spans, and APOLLO static analyzer diagnostics",
         "access": "read",
