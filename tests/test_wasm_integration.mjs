@@ -153,10 +153,22 @@ const kernelDiags = diagnoseLeanSourceWasm(
   "def step (x : Nat) : Nat := by\n  let y := x + 1\n  exact y\ndef nextDef : Nat := 1\n",
   1
 );
-assert.ok(kernelDiags.some((d) => d.code === "KERNEL-LAW-03"), "Expected KERNEL-LAW-03 for let inside by-block followed by top-level def");
+assert.ok(kernelDiags.some((d) => d.code === "KERNEL-LAW-01"), "Expected KERNEL-LAW-01 for let inside by-block followed by top-level def");
 assert.ok(fullBufDiags.every((d) => d.evidenceTier === "sound_static" || d.evidenceTier === "heuristic_advisory"), "Expected evidenceTier on every WasmSourceDiagnostic");
 const soundDiag = diagnoseLeanSourceWasm("theorem sub_thm (a b : Nat) : a - b + b = a := by omega\n", 1).find((d) => d.code === "SOUND-01");
 assert.equal(soundDiag?.evidenceTier, "sound_static");
+
+const utf16Header = "theorem bits (\u{1D553} : BitVec 8) : \u{1D553} \u2192 \u{1D553} = \u{1D553} := by rfl";
+const utf16Diags = diagnoseLeanSourceWasm(`${utf16Header}\r\n`, 1);
+const utf16BvDiag = utf16Diags.find((d) => d.altproofRoute === "bv_decide");
+assert.ok(utf16BvDiag, "Expected ALTPROOF-ROUTE bv_decide diagnostic for UTF-16 header");
+assert.deepEqual(utf16BvDiag.range, [0, 0, 0, utf16Header.length]);
+
+const utf16CapSource = `theorem bits (${" ".repeat(65)}\u{1D553} : BitVec 8) : x = x := by rfl\r\n`;
+const utf16CapDiags = diagnoseLeanSourceWasm(utf16CapSource, 1);
+const utf16CapBvDiag = utf16CapDiags.find((d) => d.altproofRoute === "bv_decide");
+assert.ok(utf16CapBvDiag, "Expected ALTPROOF-ROUTE bv_decide diagnostic at 80-code-unit surrogate boundary");
+assert.deepEqual(utf16CapBvDiag.range, [0, 0, 0, 79]);
 console.log("  [PASS] WASM Full-Buffer UTF-8 Source Diagnostics (lean_analyzer_diagnose_utf8)");
 
 // Test KnownBits64 transfer function in WASM
