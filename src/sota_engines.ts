@@ -35,13 +35,16 @@ export function lspRequestTimeoutMs(): number {
  * Normalizes a tactic goal string by stripping line-specific variable numbering, fenced wrappers,
  * and redundant whitespace, then computing a short SHA-256 shape hash (`Petanque` no-op detection).
  */
-export function computeGoalShapeHash(goalText: string): string {
-  const cleaned = (goalText || "")
+export function computeGoalShapeHash(goalText: string | null | undefined): string {
+  if (goalText === null || goalText === undefined) {
+    return "UNAVAILABLE";
+  }
+  const cleaned = goalText
     .replace(/^```[a-zA-Z0-9_-]*\s*/gm, "")
     .replace(/\s*```$/gm, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!cleaned || cleaned.startsWith("No active goals")) {
+  if (!cleaned || cleaned === "no goals" || cleaned.startsWith("No active goals")) {
     return "SOLVED";
   }
   return createHash("sha256").update(cleaned).digest("hex").slice(0, 16);
@@ -1527,7 +1530,9 @@ export function buildTheoremPreflightStatic(
 ): string {
   const content = fs.existsSync(absFilePath) ? fs.readFileSync(absFilePath, "utf-8") : "";
   const interp = new LeanAbstractInterpreter();
-  const fidelityReport = auditLeanProofFidelity(content);
+  const fidelityReport = auditLeanProofFidelity(content, {
+    projectRoot: fs.existsSync(absFilePath) ? path.dirname(absFilePath) : projectRoot,
+  });
   const thmDiags = fidelityReport.diagnostics.filter(
     (d) => !theoremName || d.theoremName === theoremName || d.theoremName.endsWith(`.${theoremName}`)
   );

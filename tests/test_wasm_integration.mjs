@@ -4,10 +4,17 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { LeanAbstractInterpreter, diagnoseLeanSourceWasm } from "../src/abstract_interpreter.ts";
+import {
+  LeanAbstractInterpreter,
+  diagnoseLeanSourceWasm,
+  getLoadedWasmResourceCount,
+  loadWasmResources,
+  syncWasmProjectConfig,
+} from "../src/abstract_interpreter.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -190,6 +197,90 @@ const kbView = new BigUint64Array(kbMemory.buffer, kbOutZero, 2);
 assert.equal(kbView[0], BigInt.asUintN(64, ~15n), "Expected exact KnownBits64 known_zero for 10 + 5 = 15");
 assert.equal(kbView[1], 15n, "Expected exact KnownBits64 sum 10 + 5 = 15");
 console.log("  [PASS] WASM KnownBits64 Abstract Domain Transfer (lean_analyzer_known_bits64_add)");
+
+// Test M4.1 resource loading (no_grind = true, [[altproof.tactics]], "{}" reset, syncWasmProjectConfig)
+{
+  const customInst = wasmModule.instance;
+  const baselineCount = getLoadedWasmResourceCount(customInst);
+  assert.ok(baselineCount > 0, "Expected compiled-in default resource entries");
+
+  const grindMarkerSrc = "theorem g (MyGrindMarker : Nat) : MyGrindMarker = MyGrindMarker := by rfl\n";
+  const ringMarkerSrc = "theorem r (MyRingMarker : Nat) : MyRingMarker = MyRingMarker := by rfl\n";
+
+  // 1. [[altproof.tactics]] without no_grind emits my_grind_tac (replacement = "by grind") route under profileMode=0
+  const loadedWithGrind = loadWasmResources(
+    '[[altproof.tactics]]\nname = "my_grind_tac"\nreplacement = "by grind"\nroute = "eqsat-congruence-closure"\nmatch = "MyGrindMarker"\nsummary = "Close via grind"\n\n[[altproof.tactics]]\nname = "custom_ring_tac"\nreplacement = "by custom_ring_tac"\nroute = "custom-ring"\nmatch = "MyRingMarker"\nsummary = "Use custom_ring_tac"\n',
+    customInst,
+  );
+  assert.ok(loadedWithGrind >= baselineCount + 2, `Expected custom tactics to increment count (${loadedWithGrind} vs ${baselineCount})`);
+  assert.equal(getLoadedWasmResourceCount(customInst), loadedWithGrind);
+
+  const emittedGrind = diagnoseLeanSourceWasm(grindMarkerSrc, 0, customInst);
+  assert.ok(
+    emittedGrind.some((d) => d.code === "ALTPROOF-ROUTE" && d.operator === "my_grind_tac"),
+    `Expected [[altproof.tactics]] my_grind_tac to match when no_grind is unset, got: ${JSON.stringify(emittedGrind)}`,
+  );
+
+  // 2. Adding [rules] no_grind = true suppresses my_grind_tac while keeping non-grind custom_ring_tac
+  const loadedNoGrind = loadWasmResources(
+    '[rules]\nno_grind = true\n\n[[altproof.tactics]]\nname = "my_grind_tac"\nreplacement = "by grind"\nroute = "eqsat-congruence-closure"\nmatch = "MyGrindMarker"\nsummary = "Close via grind"\n\n[[altproof.tactics]]\nname = "custom_ring_tac"\nreplacement = "by custom_ring_tac"\nroute = "custom-ring"\nmatch = "MyRingMarker"\nsummary = "Use custom_ring_tac"\n',
+    customInst,
+  );
+  assert.ok(loadedNoGrind >= baselineCount + 2);
+  assert.equal(
+    diagnoseLeanSourceWasm(grindMarkerSrc, 0, customInst).some((d) => d.operator === "my_grind_tac"),
+    false,
+    "Expected no_grind = true to suppress grind custom tactic recommendation",
+  );
+  assert.ok(
+    diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+    "Expected non-grind custom tactic custom_ring_tac to remain active under no_grind = true",
+  );
+
+  // 3. "{}" reset clears custom tactics and restores baseline count
+  const resetCount = loadWasmResources("{}", customInst);
+  assert.equal(resetCount, baselineCount, 'Expected "{}" reset to restore baseline resource count');
+  assert.equal(
+    diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+    false,
+    'Expected "{}" reset to clear custom_ring_tac',
+  );
+
+  // 4. syncWasmProjectConfig loads lean-project.toml and resets via "{}" when switching to unconfigured dir
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wasm-sync-cfg-"));
+  try {
+    const projWithCfg = path.join(tmpDir, "with-cfg");
+    const projNoCfg = path.join(tmpDir, "no-cfg");
+    fs.mkdirSync(projWithCfg, { recursive: true });
+    fs.mkdirSync(projNoCfg, { recursive: true });
+    fs.writeFileSync(
+      path.join(projWithCfg, "lean-project.toml"),
+      '[rules]\nno_grind = true\n\n[[altproof.tactics]]\nname = "custom_ring_tac"\nreplacement = "by custom_ring_tac"\nroute = "custom-ring"\nmatch = "MyRingMarker"\nsummary = "Use custom_ring_tac"\n',
+      "utf-8",
+    );
+
+    const syncedCfg = syncWasmProjectConfig(projWithCfg, undefined, customInst);
+    assert.equal(syncedCfg.noGrind, true);
+    assert.ok(syncedCfg.configPath && syncedCfg.configPath.endsWith("lean-project.toml"));
+    assert.ok(
+      diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+      "syncWasmProjectConfig must load [[altproof.tactics]] from lean-project.toml",
+    );
+
+    const syncedReset = syncWasmProjectConfig(projNoCfg, undefined, customInst);
+    assert.equal(syncedReset.configPath, null);
+    assert.equal(syncedReset.noGrind, false);
+    assert.equal(getLoadedWasmResourceCount(customInst), baselineCount);
+    assert.equal(
+      diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+      false,
+      "syncWasmProjectConfig must reset WASM registry via '{}' when switching to project without config",
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+  console.log("  [PASS] WASM Resource Bundle Loading & Config Sync (lean_analyzer_load_resources_json)");
+}
 
 console.log("All Real Lean WASM Engine Integration tests passed 100% cleanly!");
 

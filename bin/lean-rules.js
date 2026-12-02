@@ -108,17 +108,35 @@ export function parseArgs(argv) {
   return opts;
 }
 
-function toJsRegex(pattern) {
+export function toJsRegex(pattern) {
   // Multiline is the DEFAULT (the host scanner applies line-anchored
   // semantics to every rule; some corpus patterns rely on it without
-  // carrying an inline (?m)). Inline flags are stripped and folded into
-  // the JS flag set.
-  let flags = "gm";
-  let p = pattern;
-  if (p.includes("(?m)")) p = p.replaceAll("(?m)", "");
-  if (p.includes("(?i)")) { flags += "i"; p = p.replaceAll("(?i)", ""); }
-  if (p.includes("(?s)")) { flags += "s"; p = p.replaceAll("(?s)", ""); }
-  return new RegExp(p, flags);
+  // carrying an inline (?m)). Hoist only leading (?[ims]+) prefixes into
+  // the JS flag set; remaining inline/scoped modifiers (e.g. mid-pattern (?i),
+  // (?-i), ES2025 (?i:...)) fail closed (null) for Node 22 compatibility.
+  const flagSet = new Set(["g", "m"]);
+  let p = String(pattern);
+  let m;
+  while ((m = /^\(\?([ims]+)\)/.exec(p)) !== null) {
+    for (const ch of m[1]) flagSet.add(ch);
+    p = p.slice(m[0].length);
+  }
+  let inClass = false;
+  for (let i = 0; i < p.length; i++) {
+    const ch = p[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === "[" && !inClass) { inClass = true; continue; }
+    if (ch === "]" && inClass) { inClass = false; continue; }
+    if (!inClass && ch === "(" && p[i + 1] === "?") {
+      const nxt = p[i + 2];
+      if (nxt !== ":" && nxt !== "=" && nxt !== "!" && nxt !== "<") return null;
+    }
+  }
+  try {
+    return new RegExp(p, [...flagSet].join(""));
+  } catch {
+    return null;
+  }
 }
 
 // Lean-aware mask: replace comments and string literals with spaces while
@@ -155,7 +173,7 @@ export function maskLeanNonCode(text) {
     if (ch === '"') {
       blank(i); i++;
       while (i < n) {
-        if (text[i] === "\\") { blank(i); blank(i + 1); i += 2; continue; }
+        if (text[i] === "\\") { blank(i); if (i + 1 < n) blank(i + 1); i += 2; continue; }
         if (text[i] === '"') { blank(i); i++; break; }
         if (text[i] === "\n") { i++; break; } // unterminated: do not swallow the file
         blank(i); i++;
@@ -384,19 +402,17 @@ export function runScan({
     }
   }
   for (const r of rules) {
-    if (JSON.stringify(r.rule).includes("regex") && !evalNode(r.rule, "", () => false)) {
-      // compile check: any regex that fails toJsRegex lands here lazily;
-      // report rules whose every regex failed to compile
-      const patterns = [];
-      const collect = (n) => {
-        if (typeof n === "string") patterns.push(n);
-        else if (n?.regex !== undefined) patterns.push(n.regex);
-        for (const k of ["any", "all"]) if (Array.isArray(n?.[k])) n[k].forEach(collect);
-      };
-      collect(r.rule);
-      if (patterns.length > 0 && patterns.every((p) => compiled(p) === null)) {
-        compileWarnRules.push(r.id);
-      }
+    // compile check: any regex that fails toJsRegex lands here lazily;
+    // report rules where any regex failed to compile
+    const patterns = [];
+    const collect = (n) => {
+      if (typeof n === "string") patterns.push(n);
+      else if (n?.regex !== undefined) patterns.push(n.regex);
+      for (const k of ["any", "all"]) if (Array.isArray(n?.[k])) n[k].forEach(collect);
+    };
+    collect(r.rule);
+    if (patterns.length > 0 && patterns.some((p) => compiled(p) === null)) {
+      compileWarnRules.push(r.id);
     }
   }
   findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.ruleId.localeCompare(b.ruleId));

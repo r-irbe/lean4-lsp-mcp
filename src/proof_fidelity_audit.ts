@@ -8,7 +8,9 @@
 import {
   LeanAbstractInterpreter,
   classifyWasmEvidenceTier,
+  syncWasmProjectConfig,
   type DiagnosticEvidenceTier,
+  type WasmInstanceLike,
   type WasmSourceDiagnostic,
 } from "./abstract_interpreter.ts";
 
@@ -584,7 +586,12 @@ function isValueType(typeStr: string): boolean {
  */
 export function auditLeanProofFidelity(
   sourceText: string,
-  options?: { profile?: AuditProfile }
+  options?: {
+    profile?: AuditProfile;
+    projectRoot?: string;
+    configPath?: string;
+    wasmInstance?: WasmInstanceLike | null;
+  }
 ): ProofFidelityAuditReport {
   const rawProfile = String(options?.profile ?? "kernel").toLowerCase();
   const profile: AuditProfile =
@@ -1058,7 +1065,10 @@ export function auditLeanProofFidelity(
   }
 
   // Delegate to WASM single-source engine (`lean_analyzer.wasm`) for 37 kernel laws and soundness certificates
-  const interp = new LeanAbstractInterpreter();
+  if (options?.projectRoot || options?.configPath) {
+    syncWasmProjectConfig(options.projectRoot, options.configPath, options.wasmInstance);
+  }
+  const interp = new LeanAbstractInterpreter(options?.wasmInstance);
   const profileFlag = profile === "default" ? 0 : 1;
   const wasmDiagnostics = interp.diagnoseSourceText(sourceText, profileFlag);
   const kernelDiagnostics = wasmDiagnostics.filter(

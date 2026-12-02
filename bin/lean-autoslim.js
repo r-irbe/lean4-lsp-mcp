@@ -22,6 +22,8 @@ const USAGE = [
   "  --mode <auto|lsp|batch>   Verification backend (default: auto)",
   "  --allow-altproof-import   Allow inserting project AltProof / Tactics import when needed",
   "  --route <id>              Whitelist altproof route ID (repeatable or comma-separated)",
+  "  --config <path>           Path to lean-project.toml / .lean-analyzer.toml",
+  "  --no-grind                Forbid grind / grind_close candidate tactics",
   "  --max-candidates <n>      Maximum number of candidates to probe (default: 50)",
   "  --timeout-ms <ms>         Per-candidate Lean timeout in ms (default: 25000)",
   "  --checkpoint-dir <path>   Durable progress directory (default: project .lake/autoslim-checkpoints)",
@@ -71,6 +73,10 @@ export function parseAutoSlimCliArgs(argv) {
       opts.allowAltProofImport = true;
       continue;
     }
+    if (a === "--no-grind") {
+      opts.noGrind = true;
+      continue;
+    }
     if (a === "--json") {
       opts.format = "json";
       continue;
@@ -91,6 +97,9 @@ export function parseAutoSlimCliArgs(argv) {
     if (flag === "--ranking-history") {
       opts.rankingHistoryPath = takeVal();
       if (!opts.rankingHistoryPath) throw new Error("Empty ranking history path");
+    } else if (flag === "--config") {
+      opts.configPath = takeVal();
+      if (!opts.configPath) throw new Error("Empty config path");
     } else if (flag === "--checkpoint-dir") {
       opts.checkpointDir = takeVal();
       if (!opts.checkpointDir) throw new Error("Empty checkpoint directory");
@@ -189,6 +198,8 @@ async function runCli() {
       rankBySize: opts.rankBySize,
       rankingHistoryPath: opts.rankingHistoryPath,
       maxVerificationAttempts: opts.maxVerificationAttempts,
+      configPath: opts.configPath,
+      noGrind: opts.noGrind,
     };
     const out = batch
       ? await manager.autoSlimFiles({ ...options, format: "json", filePaths: opts.filePaths.map(p => path.resolve(process.cwd(), p)) })

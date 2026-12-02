@@ -1,6 +1,6 @@
 # Declarative Lean 4 AST-Grep & Lint Rules
 
-This directory holds 16 universal core declarative lint rules (`--profile=core` / `--profile=default`) plus 7 profile-scoped opt-in domain rules (`--profile=kernel|fluid-pde|p2m|all`, 23 rules total). Use `lean-rules` (bundled with `lean4-lsp-mcp`) to scan `.lean` source files or directories against this rule catalog:
+This directory holds 16 universal core declarative lint rules (`--profile=core` / `--profile=default`) plus 8 profile-scoped opt-in domain rules (`--profile=kernel|fluid-pde|p2m|all`, 24 rules total). Use `lean-rules` (bundled with `lean4-lsp-mcp`) to scan `.lean` source files or directories against this rule catalog:
 
 ```bash
 lean-rules [files-or-dirs...] [--profile=core|default|kernel|fluid-pde|p2m|all] [--min-severity=warning|error|info|hint] [--json]
@@ -9,10 +9,10 @@ lean-rules [files-or-dirs...] [--profile=core|default|kernel|fluid-pde|p2m|all] 
 ## Two-Tier Profile & Path Scoping (`profiles` & `paths`)
 
 - **Core / Default (`--profile=core` or `--profile=default`, 16 rules)**: Universal Lean 4 soundness, trust-base, and tactic-hygiene rules without `profiles:` tags.
-- **Kernel (`--profile=kernel`, 17 rules)**: Core rules + `rule-lean-kernel-submission-gate`.
+- **Kernel (`--profile=kernel`, 18 rules)**: Core rules + `rule-lean-kernel-submission-gate`, `rule-lean-naming-hygiene`.
 - **P2M (`--profile=p2m`, 17 rules)**: Core rules + `rule-lean-p2m-card-conformance` (scoped via `paths: ["**/Theorems/**", "**/Interface/**"]`).
 - **Fluid-PDE (`--profile=fluid-pde`, 21 rules)**: Core rules + the 5 continuum PDE envelope guards (`rule-lean-no-unbounded-{gevrey-norm,logarithmic-gradient,piola-drift,reynolds-stress,swirl-amplification}`).
-- **All (`--profile=all`, 23 rules)**: Evaluates all universal and profile-scoped rules (honoring per-rule `paths:` globs when present).
+- **All (`--profile=all`, 24 rules)**: Evaluates all universal and profile-scoped rules (honoring per-rule `paths:` globs when present).
 
 ## Code vs prose (`scope`)
 
@@ -103,3 +103,6 @@ wording, set `scope: any`; otherwise leave it out.
 
 23. `rule-lean-kernel-submission-gate` (`profiles: [kernel]`, `severity: error`):
     - Enforces kernel submission gates beyond universal `sorry`/`axiom`/`native_decide` checks by flagging `bv_decide` (`Lean.ofReduceBool`), `partial` or `unsafe` declarations, `@[implemented_by ...]`, and `@[extern ...]`.
+
+24. `rule-lean-naming-hygiene` (`profiles: [kernel]`, `severity: warning`, `scope: any`):
+    - Flags invisible zero-width or bidirectional Unicode format characters, non-leading `U+FEFF` BOM characters (offset >= 1), mixed Cyrillic/Greek confusable homoglyphs in identifiers, and local workstation paths (`/home/<user>`, `/Users/<user>`, `C:\Users\<user>`).

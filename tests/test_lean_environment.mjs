@@ -235,6 +235,34 @@ try {
       mock.restoreAll(); syncBuiltinESMExports();
     }
   });
+
+  await test("ensureSession fails closed when leanContext is paired with LEAN_ANALYZER_LSP=1", async () => {
+    const root = project("context-plus-analyzer-lsp");
+    const compilerDir = path.join(base, "explicit-lean-bin");
+    fs.mkdirSync(compilerDir, { recursive: true });
+    const compilerPath = path.join(compilerDir, "lean");
+    fs.writeFileSync(compilerPath, "fixture", { mode: 0o755 });
+    const analyzerBin = path.join(base, "mock-analyzer-bin");
+    fs.writeFileSync(analyzerBin, "fixture", { mode: 0o755 });
+
+    const prevAnalyzer = process.env.LEAN_ANALYZER_BIN;
+    const prevLsp = process.env.LEAN_ANALYZER_LSP;
+    process.env.LEAN_ANALYZER_BIN = analyzerBin;
+    process.env.LEAN_ANALYZER_LSP = "1";
+    try {
+      const workers = manager(root);
+      workers.setLeanContext({ compilerPath, targetVersion: "4.35.0", moduleRoots: [root] });
+      await assert.rejects(
+        workers.ensureSession(root),
+        /environment_unavailable: analyzer mode cannot certify the admitted exact compiler/,
+      );
+    } finally {
+      if (prevAnalyzer === undefined) delete process.env.LEAN_ANALYZER_BIN;
+      else process.env.LEAN_ANALYZER_BIN = prevAnalyzer;
+      if (prevLsp === undefined) delete process.env.LEAN_ANALYZER_LSP;
+      else process.env.LEAN_ANALYZER_LSP = prevLsp;
+    }
+  });
 } finally {
   for (const value of managers) value.dispose();
   mock.restoreAll(); syncBuiltinESMExports();
