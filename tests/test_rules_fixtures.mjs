@@ -393,6 +393,8 @@ test("rule-lean-naming-hygiene fires on hidden Unicode, non-leading BOM, homogly
       ["greek-omicron.leanfix", "def f\u03bfo := 1\n", 1],
       ["linux-home.leanfix", "/- from /home/alice/project -/\n", 1],
       ["macos-users.leanfix", "-- /Users/alice/repo\n", 1],
+      ["file-uri-linux-home.leanfix", "-- see file:///home/alice/repo/foo.lean\n", 1],
+      ["file-uri-macos-users.leanfix", "-- see file:///Users/alice/repo/foo.lean\n", 1],
       ["win-users-comment.leanfix", "-- C:\\Users\\alice\\project\n", 1],
       ["win-users-string.leanfix", 'def p := "C:\\\\Users\\\\alice\\\\project"\n', 1],
     ];

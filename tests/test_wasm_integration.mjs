@@ -276,6 +276,49 @@ console.log("  [PASS] WASM KnownBits64 Abstract Domain Transfer (lean_analyzer_k
       false,
       "syncWasmProjectConfig must reset WASM registry via '{}' when switching to project without config",
     );
+
+    // 5. Oversized (> scratchLen) lean-project.toml must NOT poison wasmLoadedBundleCache on repeated calls
+    const syncedBeforeOversize = syncWasmProjectConfig(projWithCfg, undefined, customInst);
+    assert.ok(syncedBeforeOversize.loadedEntries >= baselineCount + 1);
+    assert.ok(
+      diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+      "Expected custom_ring_tac before switching to oversized config",
+    );
+
+    const projOversized = path.join(tmpDir, "oversized-cfg");
+    fs.mkdirSync(projOversized, { recursive: true });
+    const scratchLen = exports.lean_analyzer_get_scratch_len() >>> 0;
+    const oversizedToml =
+      '[rules]\nno_grind = true\n\n# ' + "x".repeat(scratchLen + 4096) + "\n";
+    fs.writeFileSync(path.join(projOversized, "lean-project.toml"), oversizedToml, "utf-8");
+
+    const oversize1 = syncWasmProjectConfig(projOversized, undefined, customInst);
+    assert.equal(oversize1.loadedEntries, 0, "First oversized sync must report loadedEntries: 0");
+    assert.ok(oversize1.warning && oversize1.warning.length > 0, "First oversized sync must emit a warning");
+    assert.equal(
+      diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+      false,
+      "Oversized sync failure must fail closed and clear prior custom tactics",
+    );
+
+    const oversize2 = syncWasmProjectConfig(projOversized, undefined, customInst);
+    assert.equal(oversize2.loadedEntries, 0, "Repeated oversized sync must still report loadedEntries: 0 (no cache poisoning)");
+    assert.ok(oversize2.warning && oversize2.warning.length > 0, "Repeated oversized sync must still emit a warning");
+
+    const recovered = syncWasmProjectConfig(projWithCfg, undefined, customInst);
+    assert.ok(recovered.loadedEntries >= baselineCount + 1, "Switching back to valid config must reload entries");
+    assert.ok(
+      diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+      "Switching back to valid config must restore custom_ring_tac",
+    );
+
+    // 6. Mock instance missing lean_analyzer_load_resources_json must also report 0 on repeated calls
+    const mockInst = { exports: { lean_analyzer_get_loaded_resource_count: () => 37 } };
+    const mock1 = syncWasmProjectConfig(projWithCfg, undefined, mockInst);
+    const mock2 = syncWasmProjectConfig(projWithCfg, undefined, mockInst);
+    assert.equal(mock1.loadedEntries, 0);
+    assert.equal(mock2.loadedEntries, 0);
+    assert.ok(mock1.warning && mock2.warning);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

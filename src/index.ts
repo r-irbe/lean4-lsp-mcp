@@ -321,6 +321,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
         maxDepth: { type: "integer", description: "Max traversal depth (default: 10)" },
         format: { type: "string", enum: ["markdown", "json", "summary", "mermaid", "dot"], description: "Output format (default: markdown)" },
         profile: { type: "string", enum: ["default", "kernel", "sair"], description: "Diagnostic profile for proof_fidelity / kernel_audit (default: kernel)" },
+        configPath: { type: "string", description: "Optional path to lean-project.toml or .lean-analyzer.toml for proof_fidelity / kernel_audit / autoslim" },
       },
       required: ["target"],
     },
@@ -8020,6 +8021,7 @@ export class McpServer {
           return await this.executeTool("lean_proof_fidelity_audit", {
             targetPath: target,
             profile: args.profile,
+            configPath: args.configPath,
             format: args.format || (action === "kernel_audit" ? "json" : undefined),
           });
         } else {

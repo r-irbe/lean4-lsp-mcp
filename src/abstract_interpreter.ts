@@ -2574,14 +2574,20 @@ export function loadWasmResources(
   ) {
     const scratchPtr = ex.lean_analyzer_get_scratch_ptr() >>> 0;
     const scratchLen = ex.lean_analyzer_get_scratch_len() >>> 0;
-    if (bytes.length <= scratchLen) {
+    if (
+      scratchLen > 0 &&
+      bytes.length <= scratchLen &&
+      scratchPtr + bytes.length <= ex.memory.buffer.byteLength
+    ) {
       new Uint8Array(ex.memory.buffer, scratchPtr, bytes.length).set(bytes);
       const count = ex.lean_analyzer_load_resources_json(scratchPtr, bytes.length) >>> 0;
-      const cacheKey =
-        typeof bundleTextOrBytes === "string"
-          ? bundleTextOrBytes
-          : Buffer.from(bytes).toString("base64");
-      wasmLoadedBundleCache.set(ex, cacheKey);
+      if (count > 0) {
+        const cacheKey =
+          typeof bundleTextOrBytes === "string"
+            ? bundleTextOrBytes
+            : Buffer.from(bytes).toString("base64");
+        wasmLoadedBundleCache.set(ex, cacheKey);
+      }
       return count;
     }
   }
@@ -2858,7 +2864,7 @@ export function syncWasmProjectConfig(
   startPathOrDir?: string,
   explicitConfigPath?: string,
   wasmInstance?: WasmInstanceLike | null
-): { configPath: string | null; noGrind: boolean; profile?: string; loadedEntries: number } {
+): { configPath: string | null; noGrind: boolean; profile?: string; loadedEntries: number; warning?: string } {
   const inst = wasmInstance === undefined ? getDefaultWasmInstance() : wasmInstance;
   const ex = inst?.exports;
   if (!inst || !ex) {
@@ -2886,12 +2892,46 @@ export function syncWasmProjectConfig(
   const cacheKey = found ? `${found.configPath}\0${rawBundle}` : "{}";
   if (wasmLoadedBundleCache.get(ex) !== cacheKey) {
     const count = loadWasmResources(rawBundle, inst);
-    wasmLoadedBundleCache.set(ex, cacheKey);
+    if (count > 0) {
+      wasmLoadedBundleCache.set(ex, cacheKey);
+      return {
+        configPath: found?.configPath ?? null,
+        noGrind: parsed.noGrind,
+        profile: parsed.profile,
+        loadedEntries: count,
+      };
+    }
+    if (found) {
+      const scratchLen =
+        typeof ex.lean_analyzer_get_scratch_len === "function"
+          ? (ex.lean_analyzer_get_scratch_len() >>> 0)
+          : 0;
+      const bundleBytes = Buffer.byteLength(rawBundle, "utf-8");
+      const reason =
+        scratchLen > 0 && bundleBytes > scratchLen
+          ? `WASM resource bundle exceeds scratch buffer (${bundleBytes} > ${scratchLen} bytes)`
+          : "WASM resource loader unavailable or rejected bundle";
+      // Fail closed: reset any previously loaded project config to compiled defaults,
+      // and never poison wasmLoadedBundleCache with the failed cacheKey.
+      loadWasmResources("{}", inst);
+      if (wasmLoadedBundleCache.get(ex) === cacheKey) {
+        wasmLoadedBundleCache.delete(ex);
+      }
+      return {
+        configPath: found.configPath,
+        noGrind: parsed.noGrind,
+        profile: parsed.profile,
+        loadedEntries: 0,
+        warning: `${reason} for ${found.configPath}`,
+      };
+    }
+    wasmLoadedBundleCache.delete(ex);
     return {
-      configPath: found?.configPath ?? null,
+      configPath: null,
       noGrind: parsed.noGrind,
       profile: parsed.profile,
-      loadedEntries: count,
+      loadedEntries: 0,
+      warning: "WASM resource loader unavailable or rejected default reset",
     };
   }
   return {
