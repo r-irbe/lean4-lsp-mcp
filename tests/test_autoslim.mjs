@@ -518,6 +518,7 @@ test("noGrind and --config filter grind tactics, forward --config to analyzer, a
   for (const tac of [
     "sup_norm_scale",
     "deriv_quot_ring",
+    "fin_border_simp",
     "sair_decide",
     "sair_elegance?",
     "kernel_elegance?",
@@ -530,6 +531,35 @@ test("noGrind and --config filter grind tactics, forward --config to analyzer, a
   ]) {
     assert.ok(ALTPROOF_CUSTOM_TACTICS.has(tac), `Missing ${tac} in ALTPROOF_CUSTOM_TACTICS`);
     assert.equal(requiresAltProofTactic(`by ${tac}`), true, `requiresAltProofTactic should recognize ${tac}`);
+  }
+  assert.equal(requiresAltProofTactic("by fin_border_simp [h0, hs]"), true);
+  assert.deepEqual(
+    buildCandidateTacticList("sum_congr_ring", "by fin_border_simp", true),
+    ["by fin_border_simp", "by sum_congr_ring", "by markov_row_sum", "by calc_ring_sum", "by convex_comb", "by ring_nf", "by simp"],
+  );
+  assert.deepEqual(
+    buildCandidateTacticList("sum_congr_ring", "by fin_border_simp", false),
+    ["by ring_nf", "by simp"],
+  );
+
+  const borderRoot = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-fin-border-"));
+  try {
+    fs.mkdirSync(path.join(borderRoot, "DemoPkg"), { recursive: true });
+    fs.writeFileSync(
+      path.join(borderRoot, "DemoPkg", "Tactics.lean"),
+      'elab "fin_border_simp" : tactic => pure ()\n',
+      "utf-8",
+    );
+    assert.deepEqual(detectAltProofAvailability("import Mathlib\n", borderRoot), {
+      importedInFile: false,
+      availableModule: "DemoPkg.Tactics",
+    });
+    assert.deepEqual(detectAltProofAvailability("import DemoPkg.Tactics\n", borderRoot), {
+      importedInFile: true,
+      availableModule: "DemoPkg.Tactics",
+    });
+  } finally {
+    fs.rmSync(borderRoot, { recursive: true, force: true });
   }
 
   const { root, file, source } = safetyFixture();

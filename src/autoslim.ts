@@ -248,6 +248,7 @@ export const ALTPROOF_CUSTOM_TACTICS = new Set<string>([
   "channel_fields",
   "sup_norm_scale",
   "deriv_quot_ring",
+  "fin_border_simp",
   "eqsat_rw",
   "eqsat_rw_sair",
   "eqsat_rw_kernel",
@@ -404,7 +405,7 @@ export function detectAltProofAvailability(
       if (!fs.existsSync(absFile)) return false;
       const txt = fs.readFileSync(absFile, "utf-8");
       return (
-        /\b(?:elab|macro)\s+"?(?:sum_congr_ring|finset_mono|finset_nonneg|convex_comb|markov_row_sum|matrix_pos|sup_norm_scale|deriv_quot_ring|eqsat_rw|eqsat_rw_sair|eqsat_rw_kernel|grind_close|solve_by_elim_bounded|sair_decide|kernel_decide|sair_elegance\?|kernel_elegance\?|eval_nat%|preunfold%|swar_unroll%|unroll_nat_rec%)(?=[\s"(\[]|$)/.test(
+        /\b(?:elab|macro)\s+"?(?:sum_congr_ring|finset_mono|finset_nonneg|convex_comb|markov_row_sum|matrix_pos|sup_norm_scale|deriv_quot_ring|fin_border_simp|eqsat_rw|eqsat_rw_sair|eqsat_rw_kernel|grind_close|solve_by_elim_bounded|sair_decide|kernel_decide|sair_elegance\?|kernel_elegance\?|eval_nat%|preunfold%|swar_unroll%|unroll_nat_rec%)(?=[\s"(\[]|$)/.test(
           txt
         ) || /\bimport\s+[A-Za-z0-9_.']*AltProof\b/.test(txt)
       );
