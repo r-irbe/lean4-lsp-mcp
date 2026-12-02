@@ -1,0 +1,27 @@
+id: rule-lean-naming-hygiene
+language: Lean
+profiles:
+  - kernel
+scope: any
+severity: warning
+message: "Naming or source hygiene violation: hidden Unicode format character, non-leading BOM, homoglyph identifier, or workstation path"
+note: |
+  Kernel-profile Lean sources must be free of invisible zero-width or bidirectional
+  Unicode format characters, non-leading U+FEFF BOM characters (offset >= 1),
+  mixed Cyrillic/Greek confusable homoglyphs in identifiers, and local workstation
+  paths (/home/<user>, /Users/<user>, C:\Users\<user>).
+rule:
+  any:
+    - regex: '[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069]|\uDB40[\uDC00-\uDC7F]'
+    - regex: '(?<=[\s\S])\uFEFF'
+    - regex: '[A-Za-z0-9_][\u0400-\u04FF\u0391\u0392\u0395\u0396\u0397\u0399\u039A\u039C\u039D\u039F\u03A1\u03A4\u03A5\u03A7\u03BF]|[\u0400-\u04FF\u0391\u0392\u0395\u0396\u0397\u0399\u039A\u039C\u039D\u039F\u03A1\u03A4\u03A5\u03A7\u03BF][A-Za-z0-9_]|(?:def|theorem|lemma|abbrev|axiom|structure|class|inductive|let|have)\s+[^\s:=()]*[\u0400-\u04FF\u0391\u0392\u0395\u0396\u0397\u0399\u039A\u039C\u039D\u039F\u03A1\u03A4\u03A5\u03A7\u03BF]'
+    - regex: '(?<![A-Za-z0-9_.:/-])(?:/home/|/Users/)|[A-Za-z]:[\\/]+[Uu]sers[\\/]+'
+fix: ""
+metadata:
+  category: security
+  weight: 90
+  tags:
+    - lean
+    - kernel
+    - hygiene
+    - unicode

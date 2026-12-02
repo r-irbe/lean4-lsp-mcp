@@ -688,6 +688,14 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
           items: { type: "string" },
           description: "Optional whitelist of altproof route IDs to attempt (e.g. ['sum_congr_ring', 'finset_mono'])",
         },
+        configPath: {
+          type: "string",
+          description: "Optional path to lean-project.toml or .lean-analyzer.toml",
+        },
+        noGrind: {
+          type: "boolean",
+          description: "If true, forbids grind and grind_close candidate tactics (auto-enabled when lean-project.toml sets no_grind=true or profile='kernel')",
+        },
         maxCandidates: { type: "integer", description: "Maximum number of quickfix candidates to test (default: 50)" },
         timeoutMs: { type: "integer", description: "Per-candidate Lean verification timeout in ms (default: 25000)" },
         checkpointDir: { type: "string", description: "Directory for durable resumable progress" },
@@ -2465,6 +2473,14 @@ export class LeanSysrootBridge {
   }
 }
 
+export function plainGoalText(res: any): string | null {
+  if (res == null) return null;
+  if (typeof res.rendered === "string" && res.rendered.length > 0) return res.rendered;
+  if (Array.isArray(res.goals)) return res.goals.join("\n\n");
+  if (typeof res.rendered === "string") return res.rendered;
+  return null;
+}
+
 export function formatGoalAsMarkdown(goalText: string): string {
   const text = (goalText ?? "").trim();
   if (text.length === 0) {
@@ -4015,7 +4031,7 @@ export class FileWorkerManager {
         });
 
         if (this.sessions.get(leanRoot) !== session) throw new Error("environment_unavailable: Lean session was replaced during the goal request");
-        const goalText = res?.rendered || (Array.isArray(res?.goals) ? res.goals.join("\n\n") : "");
+        const goalText = plainGoalText(res) ?? "";
         if (filterOpts) {
           return filterGoalText(goalText, filterOpts);
         }
@@ -4065,7 +4081,7 @@ export class FileWorkerManager {
 
     const hashBefore = computeGoalShapeHash(goalsBefore);
     const hashAfter = computeGoalShapeHash(goalsAfter);
-    const noOp = hashBefore === hashAfter && hashBefore !== "SOLVED";
+    const noOp = hashBefore === hashAfter && hashBefore !== "SOLVED" && hashBefore !== "UNAVAILABLE";
 
     return JSON.stringify(
       {
@@ -4311,7 +4327,7 @@ export class FileWorkerManager {
         textDocument: { uri },
         position: { line: targetIdx, character: beforeCol - 1 },
       }).catch(() => null);
-      const goalBefore = beforeRes?.rendered || (Array.isArray(beforeRes?.goals) ? beforeRes.goals.join("\n\n") : "");
+      const goalBefore = plainGoalText(beforeRes);
       const hashBefore = computeGoalShapeHash(goalBefore);
 
       try {
@@ -4338,7 +4354,7 @@ export class FileWorkerManager {
             position: { line: lastSnippetLineIdx, character: Math.max(0, endCol - 1) },
           }).catch(() => null);
 
-          const goalAfter = afterRes?.rendered || (Array.isArray(afterRes?.goals) ? afterRes.goals.join("\n\n") : "");
+          const goalAfter = plainGoalText(afterRes);
           const hashAfter = computeGoalShapeHash(goalAfter);
           const currentRawDiags = session.diagnostics.get(uri)?.diags ?? [];
           const currentDiags: DiagnosticKeyEntry[] = currentRawDiags.map((d: any) => ({
@@ -4356,13 +4372,18 @@ export class FileWorkerManager {
           );
           const hasErrors = filteredDiags.some((d) => d.severity === 1);
           const solved = hashAfter === "SOLVED" && !hasErrors;
-          const noOp = hashBefore === hashAfter && hashBefore !== "SOLVED";
+          const noOp =
+            goalBefore !== null &&
+            goalAfter !== null &&
+            hashBefore === hashAfter &&
+            hashBefore !== "SOLVED" &&
+            hashBefore !== "UNAVAILABLE";
 
           results.push({
             snippet,
             mode: "lsp",
-            goalBefore: goalBefore || "|- (active goal)",
-            goalAfter: goalAfter || (solved ? "no goals" : ""),
+            goalBefore: goalBefore ?? "",
+            goalAfter: goalAfter === null ? "" : (goalAfter || (solved ? "no goals" : "")),
             goalShapeHashBefore: hashBefore,
             goalShapeHashAfter: hashAfter,
             noOp,
@@ -6947,7 +6968,7 @@ export class McpServer {
         for (const file of filesToScan) {
           const content = fs.readFileSync(file, "utf-8");
           const relFile = path.relative(this.projectRoot, file).replace(/\\/g, "/");
-          const fidReport = auditLeanProofFidelity(content);
+          const fidReport = auditLeanProofFidelity(content, { projectRoot: path.dirname(file) });
           for (const d of fidReport.diagnostics) {
             fidelityFindings.push({ ...d, file: relFile });
           }
@@ -7236,7 +7257,11 @@ export class McpServer {
         for (const file of filesToScan) {
           const relPath = path.relative(this.projectRoot, file).replace(/\\/g, "/");
           const content = fs.readFileSync(file, "utf-8");
-          const rep = auditLeanProofFidelity(content, { profile });
+          const rep = auditLeanProofFidelity(content, {
+            profile,
+            projectRoot: path.dirname(file),
+            configPath: args.configPath ? String(args.configPath) : undefined,
+          });
           totalTheorems += rep.theoremsScanned;
           totalBoolDefs += rep.boolDefsScanned;
           for (const d of rep.diagnostics) {
@@ -8135,6 +8160,8 @@ export class McpServer {
           rankBySize: args.rankBySize !== undefined ? Boolean(args.rankBySize) : undefined,
           groupSize: args.groupSize !== undefined ? Number(args.groupSize) : undefined,
           maxVerificationAttempts: args.maxVerificationAttempts !== undefined ? Number(args.maxVerificationAttempts) : undefined,
+          configPath: args.configPath !== undefined ? String(args.configPath) : undefined,
+          noGrind: args.noGrind !== undefined ? Boolean(args.noGrind) : undefined,
           format: (args.format === "markdown" ? "markdown" : "json") as AutoSlimOptions["format"],
         };
         return filePaths.length > 0

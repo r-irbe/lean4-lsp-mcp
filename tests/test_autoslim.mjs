@@ -17,11 +17,13 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import {
+  ALTPROOF_CUSTOM_TACTICS,
   buildCandidateTacticList,
   computeUtf16LineOffsets,
   detectAltProofAvailability,
   discoverAutoSlimCandidates,
   lspRangeToStringOffsets,
+  requiresAltProofTactic,
   runKernelVerifiedAutoSlim,
   runBatchLeanCheck,
 } from "../src/autoslim.ts";
@@ -494,5 +496,67 @@ test("McpServer registers lean_autoslim + lean_metrics(action='autoslim') and CL
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("noGrind and --config filter grind tactics, forward --config to analyzer, and recognize updated ALTPROOF_CUSTOM_TACTICS", async () => {
+  const cliParsed = parseAutoSlimCliArgs(["Demo.lean", "--config", "/tmp/lean-project.toml", "--no-grind"]);
+  assert.equal(cliParsed.configPath, "/tmp/lean-project.toml");
+  assert.equal(cliParsed.noGrind, true);
+  assert.equal(parseAutoSlimCliArgs(["Demo.lean", "--config=/tmp/alt.toml"]).configPath, "/tmp/alt.toml");
+
+  const filteredEqsat = buildCandidateTacticList("eqsat-congruence-closure", "by grind_close", true, true);
+  assert.deepEqual(filteredEqsat, ["by eqsat_rw", "by simp"]);
+  const filteredKernel = buildCandidateTacticList("kernel-friendly-term-design", "by grind", false, true);
+  assert.ok(!filteredKernel.some((t) => /\bgrind\b/.test(t)));
+
+  assert.deepEqual(
+    autoslimHelpers.buildUnfoldingTactics("by\n  unfold Demo.foo\n  trivial", true),
+    ["by simp_all [Demo.foo]", "by simp [Demo.foo]"],
+  );
+
+  for (const tac of [
+    "sup_norm_scale",
+    "deriv_quot_ring",
+    "sair_decide",
+    "sair_elegance?",
+    "kernel_elegance?",
+    "eqsat_rw_sair",
+    "eqsat_rw_kernel",
+    "eval_nat%",
+    "preunfold%",
+    "swar_unroll%",
+    "unroll_nat_rec%",
+  ]) {
+    assert.ok(ALTPROOF_CUSTOM_TACTICS.has(tac), `Missing ${tac} in ALTPROOF_CUSTOM_TACTICS`);
+    assert.equal(requiresAltProofTactic(`by ${tac}`), true, `requiresAltProofTactic should recognize ${tac}`);
+  }
+
+  const { root, file, source } = safetyFixture();
+  try {
+    const customCfg = path.join(root, "custom-no-grind.toml");
+    fs.writeFileSync(customCfg, "[rules]\nno_grind = true\n", "utf-8");
+    const argvLog = path.join(root, "argv.json");
+    const analyzerBin = fixtureAnalyzer(
+      root,
+      fixtureDiagnostic(source, "by grind"),
+      `fs.writeFileSync(${JSON.stringify(argvLog)}, JSON.stringify(process.argv.slice(2)));`,
+    );
+
+    const report = await runKernelVerifiedAutoSlim(root, {
+      filePath: file,
+      apply: false,
+      mode: "lsp",
+      configPath: customCfg,
+      analyzerBin,
+      lspVerifier: async () => ({ ok: true, errorCount: 0, warningCount: 0 }),
+    });
+    const passedArgs = JSON.parse(fs.readFileSync(argvLog, "utf-8"));
+    assert.ok(passedArgs.includes("--config"), "Expected --config forwarded to lean-analyzer");
+    assert.ok(passedArgs.includes(customCfg), "Expected resolved config path forwarded to lean-analyzer");
+    assert.equal(report.verifiedCount, 1);
+    assert.equal(report.edits[0].newText, "by simp");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
