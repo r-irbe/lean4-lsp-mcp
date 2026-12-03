@@ -13,11 +13,24 @@
     "lean-autoslim": "./bin/lean-autoslim.js",
     "lean-tree-shake": "./bin/lean-tree-shake.js"
   },
+  "files": [
+    "dist/",
+    "bin/",
+    "rules/",
+    "data/lean_analyzer.wasm",
+    "data/itp-ontology/",
+    "USER_GUIDE.md",
+    "!data/**/*.kz",
+    "!data/**/*.kuzu",
+    "!data/**/*.kuzu.xz",
+    "!data/**/*.db*"
+  ],
   "scripts": {
     "build": "tsc",
+    "prepack": "npm run build",
     "watch": "tsc --watch",
     "start": "node dist/index.js",
-    "test": "node --test tests/test_rules_fixtures.mjs tests/test_architecture.mjs tests/test_tla_navigation_lifecycle.mjs && node --test tests/test_harvest.mjs && node --experimental-strip-types tests/test_lean_lsp_mcp.mjs && node --experimental-strip-types tests/test_file_worker_manager.mjs && node --experimental-strip-types tests/test_counterexample_verb.mjs && node --experimental-strip-types tests/test_project_root.mjs && node --experimental-strip-types tests/test_lean_context.mjs && node --experimental-strip-types tests/test_ilean_confinement.mjs && node --experimental-strip-types tests/test_index_binding.mjs && node --experimental-strip-types tests/test_nav_gate.mjs && node --experimental-strip-types tests/test_nav_operations.mjs && node --experimental-strip-types tests/test_ffi_admission.mjs && node --experimental-strip-types tests/test_lean_environment.mjs && node --experimental-strip-types tests/test_diagnostics_ready.mjs && node --experimental-strip-types tests/test_decl_references.mjs && node --experimental-strip-types tests/test_abstract_interpreter.mjs && node --experimental-strip-types tests/test_tranche1_modules.mjs && node --experimental-strip-types --test tests/test_proof_fidelity_audit.mjs && node --experimental-strip-types --test tests/test_axiom_audit_scope.mjs && node --experimental-strip-types tests/test_sota_upgrades.mjs && node --experimental-strip-types tests/test_handbook_tables.mjs && node tests/test_wasm_integration.mjs && node --experimental-strip-types --test tests/test_wasm_size_gate.mjs && node --experimental-strip-types --test tests/test_mcp_upgrades.mjs && node --experimental-strip-types --test tests/test_autoslim.mjs && node --experimental-strip-types --test tests/test_tree_shake.mjs && node --experimental-strip-types --test tests/test_unicode_policy_ci.mjs && node --experimental-strip-types --test tests/test_autoslim_resume.mjs && node --experimental-strip-types tests/test_kernel_census.mjs && node --experimental-strip-types tests/test_kernel_census_jobs.mjs && node --experimental-strip-types --test tests/test_graph_queries.mjs tests/test_graph_short_queries.mjs && node --experimental-strip-types tests/test_lean_exec_stdin_eof.mjs && node --experimental-strip-types --test tests/test_cone_project_scope.mjs && node --experimental-strip-types --test tests/test_superopt_replay.mjs",
+    "test": "node --test tests/test_rules_fixtures.mjs tests/test_architecture.mjs tests/test_tla_navigation_lifecycle.mjs && node --test tests/test_harvest.mjs && node --experimental-strip-types tests/test_lean_lsp_mcp.mjs && node --experimental-strip-types tests/test_file_worker_manager.mjs && node --experimental-strip-types tests/test_counterexample_verb.mjs && node --experimental-strip-types tests/test_project_root.mjs && node --experimental-strip-types tests/test_lean_context.mjs && node --experimental-strip-types tests/test_ilean_confinement.mjs && node --experimental-strip-types tests/test_index_binding.mjs && node --experimental-strip-types tests/test_nav_gate.mjs && node --experimental-strip-types tests/test_nav_operations.mjs && node --experimental-strip-types tests/test_ffi_admission.mjs && node --experimental-strip-types tests/test_lean_environment.mjs && node --experimental-strip-types tests/test_diagnostics_ready.mjs && node --experimental-strip-types tests/test_decl_references.mjs && node --experimental-strip-types tests/test_abstract_interpreter.mjs && node --experimental-strip-types tests/test_tranche1_modules.mjs && node --experimental-strip-types --test tests/test_proof_fidelity_audit.mjs && node --experimental-strip-types --test tests/test_axiom_audit_scope.mjs && node --experimental-strip-types tests/test_sota_upgrades.mjs && node --experimental-strip-types tests/test_handbook_tables.mjs && node tests/test_wasm_integration.mjs && node --experimental-strip-types --test tests/test_wasm_size_gate.mjs && node --experimental-strip-types --test tests/test_mcp_upgrades.mjs && node --experimental-strip-types --test tests/test_autoslim.mjs && node --experimental-strip-types --test tests/test_tree_shake.mjs && node --experimental-strip-types --test tests/test_unicode_policy_ci.mjs && node --experimental-strip-types --test tests/test_autoslim_resume.mjs && node --experimental-strip-types tests/test_kernel_census.mjs && node --experimental-strip-types tests/test_kernel_census_jobs.mjs && node --experimental-strip-types --test tests/test_graph_queries.mjs tests/test_graph_short_queries.mjs && node --experimental-strip-types tests/test_lean_exec_stdin_eof.mjs && node --experimental-strip-types --test tests/test_cone_project_scope.mjs && node --experimental-strip-types --test tests/test_superopt_replay.mjs && node --experimental-strip-types --test tests/test_superopt_discovery_pmu.mjs",
     "bench": "node bench/driver.mjs"
   },
   "engines": {
@@ -127,7 +140,7 @@
       },
       {
         "name": "lean_superopt_replay",
-        "description": "Kernel replay for compact closed Nat square proposals",
+        "description": "Kernel replay for compact Nat square/discovery certificates plus superopt-ir.v1 validation, offline rewrite discovery, twinlit PMU calibration, and trace selection",
         "access": "exec",
         "scope": "isolated_process",
         "network": false

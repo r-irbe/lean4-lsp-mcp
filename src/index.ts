@@ -45,7 +45,16 @@ import {
 } from "./navigation.ts";
 import { runKernelCensus } from "./kernel_census.ts";
 import { formatTreeShakeMarkdown, runLeanTreeShake } from "./tree_shake.ts";
-import { prepareSuperoptReplay, SUPEROPT_REPLAY_LEAN_VERSION, SUPEROPT_REPLAY_SYMBOL } from "./superopt_replay.ts";
+import {
+  prepareAnySuperoptReplay,
+  prepareDiscoveryReplay,
+  runSuperoptDiscoverRewrites,
+  runSuperoptPmuCalibrate,
+  runSuperoptTraceSelect,
+  runSuperoptValidateIr,
+  SUPEROPT_DISCOVERY_SYMBOL,
+  SUPEROPT_REPLAY_LEAN_VERSION,
+} from "./superopt_replay.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -445,14 +454,22 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "lean_superopt_replay",
-    description: "Kernel replay for compact closed Nat square proposals with admitted Lean 4.33.1 and ProofReplay.CompactReplay. Reports the checked equality and axiom closure.",
+    description: "Kernel replay for compact Nat square/discovery certificates (Lean 4.33.1 + ProofReplay.CompactReplay) plus superopt-ir.v1 validation, offline rewrite discovery (auto/z3/bnb/cpsat/egglog/optisat), twinlit PMU calibration, and trace selection.",
     inputSchema: {
       type: "object",
       properties: {
-        proposal: { type: "object", description: "A closed square proposal in lean-kernel-superopt.proposal.v1 format" },
+        action: {
+          type: "string",
+          enum: ["replay", "discover", "pmu_calibrate", "validate_ir", "trace_select"],
+          description: "Superopt operation: 'replay' (default), 'discover', 'pmu_calibrate', 'validate_ir', or 'trace_select'",
+        },
+        proposal: {
+          type: "object",
+          description: "Proposal (lean-kernel-superopt.proposal.v1) or discovery artifact (lean-kernel-superopt.discovery.v1) for action='replay'",
+        },
         irEvidence: {
           type: "object",
-          description: "Optional exact IR bundle, source, configuration, and original export to bind to the replay",
+          description: "Optional exact IR bundle, source, configuration, and original export to bind to replay or discovery verification",
           properties: {
             bundleJson: { type: "string", description: "Canonical JSON used to compute the proposal's IR digest" },
             source: { type: "string" },
@@ -461,9 +478,37 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
           },
           required: ["bundleJson", "source", "config", "exportNdjson"],
         },
-        timeoutMs: { type: "integer", description: "Replay timeout in milliseconds" },
+        irBundle: {
+          oneOf: [{ type: "object" }, { type: "string" }],
+          description: "IR bundle in lean-analyzer.superopt-ir.v1 format for action='discover' or 'validate_ir'",
+        },
+        pmuPayload: {
+          type: "object",
+          description: "PMU calibration payload for action='pmu_calibrate' (op: twinlit_delta | min_of_n_interleaved | check_negative_control | pareto_workload_frontier | evaluate_pareto_workload | classify_promotion | calibrate)",
+        },
+        tracePayload: {
+          oneOf: [{ type: "object" }, { type: "array" }],
+          description: "Trace candidate list or { candidates, coeffs } payload for action='trace_select'",
+        },
+        backend: {
+          type: "string",
+          enum: ["auto", "z3", "bnb", "cpsat", "egglog", "optisat"],
+          description: "Solver/discovery backend for action='discover' (default: 'auto') or 'trace_select' (default: 'bnb')",
+        },
+        maxIterations: { type: "integer", minimum: 0, maximum: 64, description: "Max e-graph saturation iterations for action='discover'" },
+        maxNodes: { type: "integer", minimum: 1, maximum: 4096, description: "Max e-graph nodes for action='discover'" },
+        maxClasses: { type: "integer", minimum: 1, maximum: 4096, description: "Max e-graph equivalence classes for action='discover'" },
+        verifyLean: {
+          type: "boolean",
+          description: "For action='discover': also kernel-replay the discovered compact-v1 certificate under admitted Lean 4.33.1 (default: false)",
+        },
+        superoptRoot: {
+          type: "string",
+          description: "Optional explicit path to lean-kernel-superopt checkout",
+        },
+        timeoutMs: { type: "integer", description: "Replay or superopt CLI timeout in milliseconds" },
       },
-      required: ["proposal"],
+      anyOf: [{ required: ["proposal"] }, { required: ["action"] }],
     },
     annotations: { readOnlyHint: true },
   },
@@ -5943,21 +5988,113 @@ export class McpServer {
       }
 
       case "lean_superopt_replay": {
-        if (this.leanContext?.targetVersion !== SUPEROPT_REPLAY_LEAN_VERSION) {
-          throw new Error(`environment_unavailable: admit Lean ${SUPEROPT_REPLAY_LEAN_VERSION} and ProofReplay.CompactReplay`);
+        if (args.action !== undefined && typeof args.action !== "string") {
+          throw new Error("Invalid lean_superopt_replay action: expected string");
         }
-        const replay = prepareSuperoptReplay(args.proposal, args.irEvidence);
-        const output = await this.runLeanStdin(replay.leanSource, this.leanContext, args.timeoutMs, 30000);
-        const gate = verifyKernelAxioms(SUPEROPT_REPLAY_SYMBOL, output);
-        return JSON.stringify({
-          checked: gate.checked, passed: gate.passed, axioms: gate.axioms,
-          direction: replay.direction, certificate_sha256: replay.traceDigest,
-          candidate_source_sha256: replay.candidateSourceDigest,
-          scope: "closed_square_equality", ir_provenance_checked: replay.ir !== undefined,
-          ...(replay.ir ? { ir_bundle_sha256: replay.ir.bundleSha256, ir_root_expr_id: replay.ir.rootExprId } : {}),
-          source_export_rebuilt: false,
-          promotion_eligible: false, diagnostics: output,
-        });
+        if (args.superoptRoot !== undefined && typeof args.superoptRoot !== "string") {
+          throw new Error("Invalid superoptRoot: expected string");
+        }
+        if (args.backend !== undefined && typeof args.backend !== "string") {
+          throw new Error("Invalid backend: expected string");
+        }
+        const action = args.action ?? "replay";
+        if (action === "replay") {
+          if (this.leanContext?.targetVersion !== SUPEROPT_REPLAY_LEAN_VERSION) {
+            throw new Error(`environment_unavailable: admit Lean ${SUPEROPT_REPLAY_LEAN_VERSION} and ProofReplay.CompactReplay`);
+          }
+          const replay = prepareAnySuperoptReplay(args.proposal, args.irEvidence);
+          const output = await this.runLeanStdin(replay.leanSource, this.leanContext, args.timeoutMs, 30000);
+          const gate = verifyKernelAxioms(replay.symbol, output);
+          if (replay.kind === "proposal.v1") {
+            return JSON.stringify({
+              checked: gate.checked, passed: gate.passed, axioms: gate.axioms,
+              direction: replay.direction, certificate_sha256: replay.traceDigest,
+              candidate_source_sha256: replay.candidateSourceDigest,
+              scope: "closed_square_equality", ir_provenance_checked: replay.ir !== undefined,
+              ...(replay.ir ? { ir_bundle_sha256: replay.ir.bundleSha256, ir_root_expr_id: replay.ir.rootExprId } : {}),
+              source_export_rebuilt: false,
+              promotion_eligible: false, diagnostics: output,
+            });
+          }
+          return JSON.stringify({
+            checked: gate.checked,
+            passed: gate.passed,
+            axioms: gate.axioms,
+            schema_version: "lean-kernel-superopt.discovery.v1",
+            symbol: replay.symbol,
+            scope: "multi_step_compact_v1",
+            improved: replay.improved,
+            step_count: replay.stepCount,
+            certificate_sha256: replay.traceDigest,
+            candidate_source_sha256: replay.candidateSourceDigest,
+            ir_provenance_checked: replay.ir !== undefined,
+            ...(replay.ir ? { ir_bundle_sha256: replay.ir.bundleSha256, ir_root_expr_id: replay.ir.rootExprId } : {}),
+            source_export_rebuilt: false,
+            promotion_eligible: false,
+            diagnostics: output,
+          });
+        }
+        if (action === "discover") {
+          if (args.verifyLean === true && this.leanContext?.targetVersion !== SUPEROPT_REPLAY_LEAN_VERSION) {
+            throw new Error(`environment_unavailable: admit Lean ${SUPEROPT_REPLAY_LEAN_VERSION} and ProofReplay.CompactReplay`);
+          }
+          const discovery = await runSuperoptDiscoverRewrites({
+            irBundle: args.irBundle ?? args.proposal,
+            backend: args.backend,
+            maxIterations: args.maxIterations,
+            maxNodes: args.maxNodes,
+            maxClasses: args.maxClasses,
+            superoptRoot: args.superoptRoot,
+            timeoutMs: args.timeoutMs,
+            abort: this.kernelCensusAbort.signal,
+          });
+          if (args.verifyLean === true) {
+            const replay = prepareDiscoveryReplay(discovery, args.irEvidence);
+            const output = await this.runLeanStdin(replay.leanSource, this.leanContext, args.timeoutMs, 30000);
+            const gate = verifyKernelAxioms(SUPEROPT_DISCOVERY_SYMBOL, output);
+            return JSON.stringify({
+              ...discovery,
+              lean_verification: {
+                verified: gate.checked && gate.passed,
+                checked: gate.checked,
+                passed: gate.passed,
+                axioms: gate.axioms,
+                symbol: SUPEROPT_DISCOVERY_SYMBOL,
+                diagnostics: output,
+              },
+            });
+          }
+          return JSON.stringify(discovery);
+        }
+        if (action === "pmu_calibrate") {
+          const calibrated = await runSuperoptPmuCalibrate({
+            pmuPayload: args.pmuPayload,
+            superoptRoot: args.superoptRoot,
+            timeoutMs: args.timeoutMs,
+            abort: this.kernelCensusAbort.signal,
+          });
+          return JSON.stringify(calibrated);
+        }
+        if (action === "validate_ir") {
+          const validated = await runSuperoptValidateIr({
+            irBundle: args.irBundle ?? args.proposal,
+            superoptRoot: args.superoptRoot,
+            timeoutMs: args.timeoutMs,
+            abort: this.kernelCensusAbort.signal,
+          });
+          return JSON.stringify(validated);
+        }
+        if (action === "trace_select") {
+          const selected = await runSuperoptTraceSelect({
+            tracePayload: args.tracePayload,
+            backend: args.backend,
+            superoptRoot: args.superoptRoot,
+            timeoutMs: args.timeoutMs,
+            abort: this.kernelCensusAbort.signal,
+          });
+          return JSON.stringify(selected);
+        }
+        throw new Error(`Unsupported lean_superopt_replay action: ${action}`);
       }
 
       case "lean_diagnostics": {
