@@ -484,7 +484,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
         },
         pmuPayload: {
           type: "object",
-          description: "PMU calibration payload for action='pmu_calibrate' (op: twinlit_delta | min_of_n_interleaved | check_negative_control | pareto_workload_frontier | evaluate_pareto_workload | classify_promotion | calibrate)",
+          description: "PMU calibration payload for action='pmu_calibrate' (op: twinlit_delta | min_of_n_interleaved | check_negative_control | pareto_workload_frontier | evaluate_pareto_workload | classify_promotion | calibrate | guarded_shortlist)",
         },
         tracePayload: {
           oneOf: [{ type: "object" }, { type: "array" }],
@@ -498,6 +498,12 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
         maxIterations: { type: "integer", minimum: 0, maximum: 64, description: "Max e-graph saturation iterations for action='discover'" },
         maxNodes: { type: "integer", minimum: 1, maximum: 4096, description: "Max e-graph nodes for action='discover'" },
         maxClasses: { type: "integer", minimum: 1, maximum: 4096, description: "Max e-graph equivalence classes for action='discover'" },
+        portfolioLimit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 64,
+          description: "Optional maximum number of distinct equal-cost improved rewrites to emit in tied_portfolio for action='discover'",
+        },
         verifyLean: {
           type: "boolean",
           description: "For action='discover': also kernel-replay the discovered compact-v1 certificate under admitted Lean 4.33.1 (default: false)",
@@ -6044,6 +6050,7 @@ export class McpServer {
             maxIterations: args.maxIterations,
             maxNodes: args.maxNodes,
             maxClasses: args.maxClasses,
+            portfolioLimit: args.portfolioLimit,
             superoptRoot: args.superoptRoot,
             timeoutMs: args.timeoutMs,
             abort: this.kernelCensusAbort.signal,
@@ -6052,15 +6059,110 @@ export class McpServer {
             const replay = prepareDiscoveryReplay(discovery, args.irEvidence);
             const output = await this.runLeanStdin(replay.leanSource, this.leanContext, args.timeoutMs, 30000);
             const gate = verifyKernelAxioms(SUPEROPT_DISCOVERY_SYMBOL, output);
+            const primaryVerification = {
+              verified: gate.checked && gate.passed,
+              checked: gate.checked,
+              passed: gate.passed,
+              axioms: gate.axioms,
+              symbol: SUPEROPT_DISCOVERY_SYMBOL,
+              diagnostics: output,
+            };
+
+            let nextDiscovery: Record<string, unknown> = discovery;
+            const candidateVerifications: Array<typeof primaryVerification> = [];
+            const rawPortfolio = discovery.tied_portfolio;
+            if (
+              rawPortfolio !== null &&
+              typeof rawPortfolio === "object" &&
+              !Array.isArray(rawPortfolio) &&
+              Array.isArray((rawPortfolio as Record<string, unknown>).candidates)
+            ) {
+              const portfolioObj = rawPortfolio as Record<string, unknown>;
+              const rawCandidates = portfolioObj.candidates as unknown[];
+              const verifiedCandidates: Record<string, unknown>[] = [];
+              for (const rawCand of rawCandidates) {
+                if (rawCand === null || typeof rawCand !== "object" || Array.isArray(rawCand)) {
+                  throw new Error("Invalid tied_portfolio candidate: expected object");
+                }
+                const cand = rawCand as Record<string, unknown>;
+                const candEnvelope = {
+                  ...cand,
+                  schema_version: cand.schema_version ?? discovery.schema_version,
+                  entry_decl: cand.entry_decl ?? discovery.entry_decl,
+                  ir_bundle_sha256: cand.ir_bundle_sha256 ?? discovery.ir_bundle_sha256,
+                  old_term: cand.old_term ?? discovery.old_term,
+                };
+                const candReplay = prepareDiscoveryReplay(candEnvelope, args.irEvidence);
+                let candVerification: typeof primaryVerification;
+                if (candReplay.leanSource === replay.leanSource) {
+                  candVerification = {
+                    ...primaryVerification,
+                    axioms: [...primaryVerification.axioms],
+                  };
+                } else {
+                  const candOutput = await this.runLeanStdin(candReplay.leanSource, this.leanContext, args.timeoutMs, 30000);
+                  const candGate = verifyKernelAxioms(SUPEROPT_DISCOVERY_SYMBOL, candOutput);
+                  candVerification = {
+                    verified: candGate.checked && candGate.passed,
+                    checked: candGate.checked,
+                    passed: candGate.passed,
+                    axioms: candGate.axioms,
+                    symbol: SUPEROPT_DISCOVERY_SYMBOL,
+                    diagnostics: candOutput,
+                  };
+                }
+                candidateVerifications.push(candVerification);
+                verifiedCandidates.push({
+                  ...cand,
+                  lean_verification: candVerification,
+                });
+              }
+              nextDiscovery = {
+                ...discovery,
+                tied_portfolio: {
+                  ...portfolioObj,
+                  candidates: verifiedCandidates,
+                },
+              };
+            }
+
+            const allVerified =
+              primaryVerification.verified && candidateVerifications.every((v) => v.verified);
+            const allChecked =
+              primaryVerification.checked && candidateVerifications.every((v) => v.checked);
+            const allPassed =
+              primaryVerification.passed && candidateVerifications.every((v) => v.passed);
+            const allAxioms = Array.from(
+              new Set([
+                ...primaryVerification.axioms,
+                ...candidateVerifications.flatMap((v) => v.axioms),
+              ]),
+            );
+            const failedCandidateDiagnostics = candidateVerifications
+              .map((v, idx) =>
+                v.verified ? null : `[tied_portfolio.candidates[${idx}]]: ${v.diagnostics}`,
+              )
+              .filter((x): x is string => x !== null);
+            const aggregateDiagnostics =
+              failedCandidateDiagnostics.length > 0
+                ? [primaryVerification.diagnostics, ...failedCandidateDiagnostics].filter(Boolean).join("\n")
+                : primaryVerification.diagnostics;
+
             return JSON.stringify({
-              ...discovery,
+              ...nextDiscovery,
               lean_verification: {
-                verified: gate.checked && gate.passed,
-                checked: gate.checked,
-                passed: gate.passed,
-                axioms: gate.axioms,
+                verified: allVerified,
+                checked: allChecked,
+                passed: allPassed,
+                axioms: allAxioms,
                 symbol: SUPEROPT_DISCOVERY_SYMBOL,
-                diagnostics: output,
+                diagnostics: aggregateDiagnostics,
+                ...(candidateVerifications.length > 0
+                  ? {
+                      portfolio_checked_count: candidateVerifications.length,
+                      portfolio_verified_count: candidateVerifications.filter((v) => v.verified).length,
+                    }
+                  : {}),
               },
             });
           }

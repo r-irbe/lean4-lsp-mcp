@@ -71,6 +71,108 @@ function makeIrBundle(entryDecl = "Demo.Discover", rootKind = "pow_add_zero", ba
   };
 }
 
+function makeDoubleSquaresPortfolioIrBundle(entryDecl = "DoubleSquaresPortfolio") {
+  // (Nat.add (Nat.add (Nat.mul 1048576 1048576) (Nat.mul 4194304 4194304)) 1)
+  return {
+    schema_version: "lean-analyzer.superopt-ir.v1",
+    entry_decl: entryDecl,
+    root_role: "decl-body",
+    closed_computation: false,
+    unresolved_bvar_count: 0,
+    cone_axioms: ["propext"],
+    root_expr_id: 13,
+    subdag_nodes: [
+      { id: 1, kind: "const", children: [], const_name: "Nat.add" },
+      { id: 2, kind: "const", children: [], const_name: "Nat.mul" },
+      { id: 3, kind: "natVal", children: [], nat_val: "1048576" },
+      { id: 4, kind: "natVal", children: [], nat_val: "4194304" },
+      { id: 5, kind: "natVal", children: [], nat_val: "1" },
+      { id: 6, kind: "app", children: [2, 3] },
+      { id: 7, kind: "app", children: [6, 3] },
+      { id: 8, kind: "app", children: [2, 4] },
+      { id: 9, kind: "app", children: [8, 4] },
+      { id: 10, kind: "app", children: [1, 7] },
+      { id: 11, kind: "app", children: [10, 9] },
+      { id: 12, kind: "app", children: [1, 11] },
+      { id: 13, kind: "app", children: [12, 5] },
+    ],
+    domain_bounds: [],
+  };
+}
+
+function makeUnknownSquareIrBundle(entryDecl = "UnknownSquare", withAddZero = false) {
+  if (!withAddZero) {
+    // (Nat.pow (Nat.sub 128 1) 2) with boundary-straddling [0, 128]
+    return {
+      schema_version: "lean-analyzer.superopt-ir.v1",
+      entry_decl: entryDecl,
+      root_role: "decl-body",
+      closed_computation: false,
+      unresolved_bvar_count: 0,
+      cone_axioms: ["propext"],
+      root_expr_id: 9,
+      subdag_nodes: [
+        { id: 1, kind: "const", children: [], const_name: "Nat.pow" },
+        { id: 2, kind: "const", children: [], const_name: "Nat.sub" },
+        { id: 3, kind: "natVal", children: [], nat_val: "128" },
+        { id: 4, kind: "natVal", children: [], nat_val: "1" },
+        { id: 5, kind: "app", children: [2, 3] },
+        { id: 6, kind: "app", children: [5, 4] },
+        { id: 7, kind: "natVal", children: [], nat_val: "2" },
+        { id: 8, kind: "app", children: [1, 6] },
+        { id: 9, kind: "app", children: [8, 7] },
+      ],
+      domain_bounds: [
+        {
+          expr_id: 6,
+          interval_min: 0,
+          interval_max: 128,
+          known_zeros_hex: null,
+          known_ones_hex: null,
+          limb_regime: "single_limb_le_u32",
+          evidence_tier: "sound_static",
+        },
+      ],
+    };
+  }
+  // (Nat.pow (Nat.add (Nat.sub 128 1) 0) 2) with boundary-straddling [0, 128]
+  return {
+    schema_version: "lean-analyzer.superopt-ir.v1",
+    entry_decl: entryDecl,
+    root_role: "decl-body",
+    closed_computation: false,
+    unresolved_bvar_count: 0,
+    cone_axioms: ["propext"],
+    root_expr_id: 13,
+    subdag_nodes: [
+      { id: 1, kind: "const", children: [], const_name: "Nat.pow" },
+      { id: 2, kind: "const", children: [], const_name: "Nat.add" },
+      { id: 3, kind: "const", children: [], const_name: "Nat.sub" },
+      { id: 4, kind: "natVal", children: [], nat_val: "128" },
+      { id: 5, kind: "natVal", children: [], nat_val: "1" },
+      { id: 6, kind: "app", children: [3, 4] },
+      { id: 7, kind: "app", children: [6, 5] },
+      { id: 8, kind: "natVal", children: [], nat_val: "0" },
+      { id: 9, kind: "app", children: [2, 7] },
+      { id: 10, kind: "app", children: [9, 8] },
+      { id: 11, kind: "natVal", children: [], nat_val: "2" },
+      { id: 12, kind: "app", children: [1, 10] },
+      { id: 13, kind: "app", children: [12, 11] },
+    ],
+    domain_bounds: [
+      {
+        expr_id: 7,
+        interval_min: 0,
+        interval_max: 128,
+        known_zeros_hex: null,
+        known_ones_hex: null,
+        limb_regime: "single_limb_le_u32",
+        evidence_tier: "sound_static",
+      },
+    ],
+  };
+}
+
 function makeDiscoveryArtifact(overrides = {}) {
   const steps = overrides.steps ?? [
     "L|0,1|\u2192#0",
@@ -138,6 +240,66 @@ test("prepareDiscoveryReplay handles empty, multi-step L+R, symbolic terms, and 
     symPrepared.leanSource,
     /theorem superopt_discovery_replay \(x : Nat\) : \(Nat\.pow \(Nat\.add x 0\) 2\) = \(Nat\.mul x x\) := by/,
   );
+
+  // Compatibility with tied_portfolio, square_regime_status, and domain_bounds congruence_mod/congruence_rem
+  const source = "def Demo.Cong : Nat := (1048576 + 0) ^ 2\n";
+  const config = "[rules]\nno_grind = true\n";
+  const exportNdjson = [
+    JSON.stringify({ meta: { lean: { version: SUPEROPT_REPLAY_LEAN_VERSION }, exporter: { version: "3.1.0" }, format: { version: "3.1.0" } } }),
+    JSON.stringify({ in: 1, str: { pre: 0, str: "Demo" } }),
+    JSON.stringify({ in: 2, str: { pre: 1, str: "Cong" } }),
+    JSON.stringify({ in: 3, str: { pre: 0, str: "Nat" } }),
+    JSON.stringify({ in: 4, str: { pre: 3, str: "pow" } }),
+    JSON.stringify({ in: 5, str: { pre: 3, str: "add" } }),
+    JSON.stringify({ ie: 1, const: { name: 4 } }),
+    JSON.stringify({ ie: 2, const: { name: 5 } }),
+    JSON.stringify({ ie: 3, natVal: "1048576" }),
+    JSON.stringify({ ie: 4, natVal: "0" }),
+    JSON.stringify({ ie: 5, app: { fn: 2, arg: 3 } }),
+    JSON.stringify({ ie: 6, app: { fn: 5, arg: 4 } }),
+    JSON.stringify({ ie: 7, app: { fn: 1, arg: 6 } }),
+    JSON.stringify({ ie: 8, natVal: "2" }),
+    JSON.stringify({ ie: 9, app: { fn: 7, arg: 8 } }),
+    JSON.stringify({ def: { name: 2, value: 9 } }),
+  ].join("\n") + "\n";
+  const congBundleObj = {
+    ...makeIrBundle("Demo.Cong", "pow_add_zero", 1048576),
+    domain_bounds: [
+      {
+        expr_id: 6,
+        interval_min: 1048576,
+        interval_max: 1048576,
+        known_zeros_hex: null,
+        known_ones_hex: null,
+        limb_regime: "small_imm_lt_2p63",
+        congruence_mod: 0,
+        congruence_rem: 1048576,
+        evidence_tier: "sound_static",
+      },
+    ],
+    provenance: {
+      source_sha256: sha256(source),
+      export_sha256: sha256(exportNdjson),
+      config_sha256: sha256(config),
+      exporter_version: "3.1.0",
+      lean_version: SUPEROPT_REPLAY_LEAN_VERSION,
+    },
+  };
+  const congBundleJson = JSON.stringify(congBundleObj);
+  const congBundleSha = sha256(congBundleJson);
+  const portfolioCompatArt = {
+    ...makeDiscoveryArtifact({ entry_decl: "Demo.Cong", ir_bundle_sha256: congBundleSha }),
+    square_regime_status: "UNBOXED_POW_8_TO_62",
+    tied_portfolio: { status: "exhausted", candidates: [] },
+  };
+  const compatPrepared = prepareDiscoveryReplay(portfolioCompatArt, {
+    bundleJson: congBundleJson,
+    source,
+    config,
+    exportNdjson,
+  });
+  assert.equal(compatPrepared.ir?.bundleSha256, congBundleSha);
+  assert.equal(compatPrepared.ir?.rootExprId, 9);
 
   const anyDisc = prepareAnySuperoptReplay(multiArt);
   assert.equal(anyDisc.kind, "discovery.v1");
@@ -427,6 +589,28 @@ test("runSuperoptCli handles hermetic mock CLI, structured --json-errors, missin
     assert.equal(okRes.cmd, "pmu-calibrate");
     assert.ok(Array.isArray(okRes.argv) && okRes.argv.includes("--json-errors"));
 
+    const portfolioForwardRes = await runSuperoptDiscoverRewrites({
+      irBundle: makeIrBundle(),
+      backend: "bnb",
+      portfolioLimit: 8,
+      superoptRoot: mockRoot,
+    });
+    assert.equal(portfolioForwardRes.cmd, "discover-rewrites");
+    const limitFlagIdx = portfolioForwardRes.argv.indexOf("--portfolio-limit");
+    assert.ok(limitFlagIdx !== -1, "Expected --portfolio-limit flag to be forwarded");
+    assert.equal(portfolioForwardRes.argv[limitFlagIdx + 1], "8");
+
+    for (const badLimit of [0, 65, 1.5]) {
+      await assert.rejects(
+        runSuperoptDiscoverRewrites({
+          irBundle: makeIrBundle(),
+          portfolioLimit: badLimit,
+          superoptRoot: mockRoot,
+        }),
+        /Invalid portfolioLimit: expected integer in \[1, 64\]/,
+      );
+    }
+
     await assert.rejects(
       runSuperoptCli({
         subcommand: "validate-ir",
@@ -473,6 +657,15 @@ test("lean_superopt_replay MCP tool keeps 27 tools, supports discovery.v1 replay
     "validate_ir",
     "trace_select",
   ]);
+  assert.match(toolDef.inputSchema.properties.pmuPayload.description, /guarded_shortlist/);
+  assert.deepEqual(
+    {
+      type: toolDef.inputSchema.properties.portfolioLimit?.type,
+      minimum: toolDef.inputSchema.properties.portfolioLimit?.minimum,
+      maximum: toolDef.inputSchema.properties.portfolioLimit?.maximum,
+    },
+    { type: "integer", minimum: 1, maximum: 64 },
+  );
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-mcp-disc-"));
   try {
@@ -541,6 +734,223 @@ test("lean_superopt_replay MCP tool keeps 27 tools, supports discovery.v1 replay
         srv.executeTool("lean_superopt_replay", { action: "unknown_op" }),
         /Unsupported lean_superopt_replay action: unknown_op/,
       );
+    } finally {
+      srv.dispose();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("lean_superopt_replay verifyLean verifies tied_portfolio candidates and reports aggregate failures", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-portfolio-mock-"));
+  try {
+    const mockRoot = path.join(tmpDir, "mock-superopt");
+    fs.mkdirSync(path.join(mockRoot, "superopt"), { recursive: true });
+    fs.writeFileSync(path.join(mockRoot, "superopt", "__init__.py"), "");
+    fs.writeFileSync(path.join(mockRoot, "superopt", "ir_adapter.py"), "");
+    fs.writeFileSync(
+      path.join(mockRoot, "superopt", "__main__.py"),
+      "from .cli import main\nraise SystemExit(main())\n",
+    );
+
+    const cand0 = {
+      new_term: "(Nat.mul 1048576 1048576)",
+      selected_cost: 42,
+      calibrated_pmu_cost: 40.0,
+      improved: true,
+      rewrite_trace: {
+        format: "compact-v1",
+        steps: ["L|0,1|\u2192#0", "R||\u2192#1"],
+        rules: ["(@Nat.add_zero 1048576)", "((@Nat.pow_two 1048576).symm)"],
+        digest: sha256("compact-v1\nL|0,1|\u2192#0\nR||\u2192#1"),
+      },
+      candidate_lean_source: "import Init\n\ndef candidate : Nat := (Nat.mul 1048576 1048576)\n",
+    };
+    const cand1 = {
+      new_term: "(Nat.pow 1048576 2)",
+      selected_cost: 42,
+      calibrated_pmu_cost: 40.0,
+      improved: true,
+      rewrite_trace: {
+        format: "compact-v1",
+        steps: ["L|0,1|\u2192#0"],
+        rules: ["(@Nat.add_zero 1048576)"],
+        digest: sha256("compact-v1\nL|0,1|\u2192#0"),
+      },
+      candidate_lean_source: "import Init\n\ndef candidate : Nat := (Nat.pow 1048576 2)\n",
+    };
+    const discoveryResp = {
+      schema_version: DISCOVERY_SCHEMA_VERSION,
+      entry_decl: "Mock.Portfolio",
+      ir_bundle_sha256: "0".repeat(64),
+      engine: "in-tree-eqsat+optisat-bnb",
+      solver_backend: "bnb",
+      old_term: "(Nat.pow (Nat.add 1048576 0) 2)",
+      ...cand0,
+      square_regime_status: "HEAP_MUL_63_TO_4095",
+      tied_portfolio: {
+        status: "limit",
+        candidates: [cand0, cand1],
+      },
+    };
+    const respPath = path.join(tmpDir, "mock_resp.json");
+    const writeMockResp = (obj) => {
+      fs.writeFileSync(respPath, JSON.stringify(obj));
+    };
+    writeMockResp(discoveryResp);
+    fs.writeFileSync(
+      path.join(mockRoot, "superopt", "cli.py"),
+      [
+        "import pathlib, sys",
+        `RESP_PATH = pathlib.Path(${JSON.stringify(respPath)})`,
+        "def main():",
+        "    sys.stdin.read()",
+        "    sys.stdout.write(RESP_PATH.read_text(encoding='utf-8') + '\\n')",
+        "    return 0",
+        "if __name__ == '__main__':",
+        "    raise SystemExit(main())",
+      ].join("\n"),
+    );
+
+    const binDir = path.join(tmpDir, "bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    const fakeLean = path.join(binDir, "lean");
+    const modRoot = path.join(tmpDir, "mods");
+    fs.mkdirSync(modRoot, { recursive: true });
+    const countFile = path.join(tmpDir, "lean_calls.txt");
+
+    const writeFakeLean = (failOnTerm = "") => {
+      fs.writeFileSync(countFile, "");
+      fs.writeFileSync(
+        fakeLean,
+        [
+          "#!/bin/sh",
+          'if [ "$1" = "--version" ]; then',
+          `  echo "Lean (version ${SUPEROPT_REPLAY_LEAN_VERSION}, x86_64)"`,
+          "  exit 0",
+          "fi",
+          `echo "call" >> ${JSON.stringify(countFile)}`,
+          "INPUT=$(cat)",
+          failOnTerm
+            ? `if printf '%s' "$INPUT" | grep -qF ${JSON.stringify(failOnTerm)}; then`
+            : "if false; then",
+          `  echo "'${SUPEROPT_DISCOVERY_SYMBOL}' depends on axioms: [propext, sorryAx]"`,
+          "else",
+          `  echo "'${SUPEROPT_DISCOVERY_SYMBOL}' depends on axioms: [propext]"`,
+          "fi",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+    };
+
+    writeFakeLean("");
+    const srv = new McpServer(tmpDir, {
+      compilerPath: fakeLean,
+      targetVersion: SUPEROPT_REPLAY_LEAN_VERSION,
+      moduleRoots: [modRoot],
+    });
+    try {
+      const passRes = JSON.parse(
+        await srv.executeTool("lean_superopt_replay", {
+          action: "discover",
+          irBundle: makeIrBundle("Mock.Portfolio"),
+          portfolioLimit: 2,
+          verifyLean: true,
+          superoptRoot: mockRoot,
+        }),
+      );
+      assert.equal(passRes.lean_verification.verified, true);
+      assert.equal(passRes.lean_verification.passed, true);
+      assert.equal(passRes.lean_verification.portfolio_checked_count, 2);
+      assert.equal(passRes.lean_verification.portfolio_verified_count, 2);
+      assert.equal(passRes.tied_portfolio.candidates[0].lean_verification.verified, true);
+      assert.equal(passRes.tied_portfolio.candidates[1].lean_verification.verified, true);
+      const calls = fs.readFileSync(countFile, "utf8").trim().split("\n").filter(Boolean);
+      assert.equal(calls.length, 2, "Primary and distinct candidate should run Lean once each (cand0 reuses primary)");
+
+      writeFakeLean("(Nat.pow 1048576 2) :=");
+      const failRes = JSON.parse(
+        await srv.executeTool("lean_superopt_replay", {
+          action: "discover",
+          irBundle: makeIrBundle("Mock.Portfolio"),
+          portfolioLimit: 2,
+          verifyLean: true,
+          superoptRoot: mockRoot,
+        }),
+      );
+      assert.equal(failRes.tied_portfolio.candidates[0].lean_verification.verified, true);
+      assert.equal(failRes.tied_portfolio.candidates[1].lean_verification.verified, false);
+      assert.ok(failRes.tied_portfolio.candidates[1].lean_verification.axioms.includes("sorryAx"));
+      assert.equal(failRes.lean_verification.verified, false);
+      assert.equal(failRes.lean_verification.passed, false);
+      assert.equal(failRes.lean_verification.portfolio_checked_count, 2);
+      assert.equal(failRes.lean_verification.portfolio_verified_count, 1);
+      assert.ok(failRes.lean_verification.axioms.includes("sorryAx"));
+
+      // Candidate sharing discovery.new_term with malformed rewrite_trace must fail prepareDiscoveryReplay
+      writeFakeLean("");
+      writeMockResp({
+        ...discoveryResp,
+        tied_portfolio: {
+          status: "limit",
+          candidates: [
+            {
+              ...cand0,
+              rewrite_trace: {
+                ...cand0.rewrite_trace,
+                digest: "f".repeat(64),
+              },
+            },
+          ],
+        },
+      });
+      await assert.rejects(
+        srv.executeTool("lean_superopt_replay", {
+          action: "discover",
+          irBundle: makeIrBundle("Mock.Portfolio"),
+          portfolioLimit: 2,
+          verifyLean: true,
+          superoptRoot: mockRoot,
+        }),
+        /Discovery compact certificate digest mismatch/,
+      );
+
+      // Candidate sharing discovery.new_term with different old_term must not reuse primaryVerification
+      writeFakeLean("(Nat.pow 1048576 2) =");
+      writeMockResp({
+        ...discoveryResp,
+        tied_portfolio: {
+          status: "limit",
+          candidates: [
+            {
+              ...cand0,
+              old_term: "(Nat.pow 1048576 2)",
+              rewrite_trace: {
+                format: "compact-v1",
+                steps: ["L||\u2192#0"],
+                rules: ["(@Nat.pow_two 1048576)"],
+                digest: sha256("compact-v1\nL||\u2192#0"),
+              },
+            },
+          ],
+        },
+      });
+      const diffOldRes = JSON.parse(
+        await srv.executeTool("lean_superopt_replay", {
+          action: "discover",
+          irBundle: makeIrBundle("Mock.Portfolio"),
+          portfolioLimit: 2,
+          verifyLean: true,
+          superoptRoot: mockRoot,
+        }),
+      );
+      const diffOldCalls = fs.readFileSync(countFile, "utf8").trim().split("\n").filter(Boolean);
+      assert.equal(diffOldCalls.length, 2, "Candidate with mismatched old_term must not reuse primaryVerification");
+      assert.equal(diffOldRes.tied_portfolio.candidates[0].lean_verification.verified, false);
+      assert.equal(diffOldRes.lean_verification.verified, false);
+      assert.equal(diffOldRes.lean_verification.portfolio_checked_count, 1);
+      assert.equal(diffOldRes.lean_verification.portfolio_verified_count, 0);
     } finally {
       srv.dispose();
     }
@@ -631,6 +1041,27 @@ test(
         );
         assert.deepEqual(paretoRes.frontier.map((c) => c.name), ["a", "c"]);
 
+        const shortlistRes = JSON.parse(
+          await srvNoLean.executeTool("lean_superopt_replay", {
+            action: "pmu_calibrate",
+            pmuPayload: {
+              op: "guarded_shortlist",
+              net_samples: {
+                clean_loss: [[130, 131], [132, 133]],
+                edge: [[125, 127], [114, 115]],
+                second: [[112, 113], [112, 113]],
+                first: [[100, 101], [100, 101]],
+              },
+              aa_deltas: [1, 0],
+            },
+          }),
+        );
+        assert.equal(shortlistRes.schema_version, "lean-kernel-superopt.pmu-calibration.v1");
+        assert.deepEqual(shortlistRes.ranking, ["first", "second", "edge", "clean_loss"]);
+        assert.deepEqual(shortlistRes.leaders, ["first", "second"]);
+        assert.deepEqual(shortlistRes.retained, ["first", "second", "edge"]);
+        assert.deepEqual(shortlistRes.eliminated, { clean_loss: { first: 28, second: 16 } });
+
         await assert.rejects(
           srvNoLean.executeTool("lean_superopt_replay", {
             action: "pmu_calibrate",
@@ -697,6 +1128,44 @@ test(
           /optisat/,
         );
 
+        const doubleSqIr = makeDoubleSquaresPortfolioIrBundle("DoubleSquaresPortfolio");
+        const portfolioNoLean = JSON.parse(
+          await srvNoLean.executeTool("lean_superopt_replay", {
+            action: "discover",
+            irBundle: doubleSqIr,
+            backend: "bnb",
+            portfolioLimit: 8,
+          }),
+        );
+        assert.equal(portfolioNoLean.improved, true);
+        assert.equal(portfolioNoLean.tied_portfolio?.status, "exhausted");
+        assert.equal(portfolioNoLean.tied_portfolio?.candidates?.length, 6);
+        assert.equal(portfolioNoLean.tied_portfolio.candidates[0].new_term, portfolioNoLean.new_term);
+
+        const pureUnknownRes = JSON.parse(
+          await srvNoLean.executeTool("lean_superopt_replay", {
+            action: "discover",
+            irBundle: makeUnknownSquareIrBundle("PureUnknownSquare", false),
+            backend: "bnb",
+          }),
+        );
+        assert.equal(pureUnknownRes.improved, false);
+        assert.equal(pureUnknownRes.new_term, pureUnknownRes.old_term);
+        assert.equal(pureUnknownRes.square_regime_status, "UNKNOWN");
+        assert.equal(pureUnknownRes.square_proposal, null);
+
+        const algUnknownRes = JSON.parse(
+          await srvNoLean.executeTool("lean_superopt_replay", {
+            action: "discover",
+            irBundle: makeUnknownSquareIrBundle("AlgInsideUnknownSquare", true),
+            backend: "bnb",
+          }),
+        );
+        assert.equal(algUnknownRes.improved, true);
+        assert.equal(algUnknownRes.new_term, "(Nat.pow (Nat.sub 128 1) 2)");
+        assert.equal(algUnknownRes.square_regime_status, "UNKNOWN");
+        assert.equal(algUnknownRes.square_proposal, null);
+
         // verifyLean=true must fail closed without Lean 4.33.1 context
         await assert.rejects(
           srvNoLean.executeTool("lean_superopt_replay", {
@@ -742,6 +1211,45 @@ test(
           assert.equal(verifiedRes.lean_verification?.checked, true);
           assert.equal(verifiedRes.lean_verification?.passed, true);
           assert.ok(!verifiedRes.lean_verification?.axioms?.includes("sorryAx"));
+
+          const verifiedPortfolioRes = JSON.parse(
+            await srvLive.executeTool("lean_superopt_replay", {
+              action: "discover",
+              irBundle: makeDoubleSquaresPortfolioIrBundle("DoubleSquaresPortfolioLive"),
+              backend: "bnb",
+              portfolioLimit: 8,
+              verifyLean: true,
+            }),
+          );
+          assert.equal(verifiedPortfolioRes.improved, true);
+          assert.equal(verifiedPortfolioRes.tied_portfolio?.status, "exhausted");
+          assert.equal(verifiedPortfolioRes.tied_portfolio?.candidates?.length, 6);
+          assert.equal(verifiedPortfolioRes.lean_verification?.verified, true);
+          assert.equal(verifiedPortfolioRes.lean_verification?.checked, true);
+          assert.equal(verifiedPortfolioRes.lean_verification?.passed, true);
+          assert.equal(verifiedPortfolioRes.lean_verification?.portfolio_checked_count, 6);
+          assert.equal(verifiedPortfolioRes.lean_verification?.portfolio_verified_count, 6);
+          assert.ok(!verifiedPortfolioRes.lean_verification?.axioms?.includes("sorryAx"));
+          for (const cand of verifiedPortfolioRes.tied_portfolio.candidates) {
+            assert.equal(cand.lean_verification?.verified, true);
+            assert.equal(cand.lean_verification?.checked, true);
+            assert.equal(cand.lean_verification?.passed, true);
+            assert.ok(!cand.lean_verification?.axioms?.includes("sorryAx"));
+          }
+
+          const verifiedUnknownAlgRes = JSON.parse(
+            await srvLive.executeTool("lean_superopt_replay", {
+              action: "discover",
+              irBundle: makeUnknownSquareIrBundle("AlgInsideUnknownSquareLive", true),
+              backend: "bnb",
+              verifyLean: true,
+            }),
+          );
+          assert.equal(verifiedUnknownAlgRes.improved, true);
+          assert.equal(verifiedUnknownAlgRes.new_term, "(Nat.pow (Nat.sub 128 1) 2)");
+          assert.equal(verifiedUnknownAlgRes.square_regime_status, "UNKNOWN");
+          assert.equal(verifiedUnknownAlgRes.lean_verification?.verified, true);
+          assert.equal(verifiedUnknownAlgRes.lean_verification?.passed, true);
         } finally {
           srvLive.dispose();
         }

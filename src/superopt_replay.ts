@@ -902,6 +902,7 @@ export async function runSuperoptDiscoverRewrites(args: {
   maxIterations?: number;
   maxNodes?: number;
   maxClasses?: number;
+  portfolioLimit?: number;
   superoptRoot?: string;
   pythonBin?: string;
   timeoutMs?: number;
@@ -920,6 +921,7 @@ export async function runSuperoptDiscoverRewrites(args: {
   optionalBoundedIntFlag(args.maxIterations, 0, 64, "maxIterations", "--max-iters", cliFlags);
   optionalBoundedIntFlag(args.maxNodes, 1, 4096, "maxNodes", "--max-nodes", cliFlags);
   optionalBoundedIntFlag(args.maxClasses, 1, 4096, "maxClasses", "--max-classes", cliFlags);
+  optionalBoundedIntFlag(args.portfolioLimit, 1, 64, "portfolioLimit", "--portfolio-limit", cliFlags);
   return await runSuperoptCli({
     subcommand: "discover-rewrites",
     cliFlags,
