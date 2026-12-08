@@ -55,6 +55,11 @@ import {
   SUPEROPT_DISCOVERY_SYMBOL,
   SUPEROPT_REPLAY_LEAN_VERSION,
 } from "./superopt_replay.ts";
+import {
+  parseBlueprintSorryUsingDag,
+  sliceIsolatedLemmaContext,
+  buildGlobalRefinementFeedback,
+} from "./wavef3_proving_pipeline.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -288,7 +293,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       properties: {
         action: {
           type: "string",
-          enum: ["status", "scaffold", "zettel", "skeleton", "walkthrough", "graph_neighborhood"],
+          enum: ["status", "scaffold", "zettel", "skeleton", "walkthrough", "graph_neighborhood", "dag_schedule"],
           description: "Blueprint action to perform (default: status)",
         },
         symbol: { type: "string", description: "Lean declaration name (e.g. EulerPacketPiola.matrixAntisym_congruence)" },
@@ -8183,6 +8188,42 @@ export class McpServer {
             `- **Adjacent Sections (${n.siblings.length}):**`,
             ...n.siblings.map(s => `  * [${s.id === n.section?.id ? "CURRENT" : "SIBLING"}] \`${s.id}\`: ${s.title}`),
           ].join("\n");
+        } else if (action === "dag_schedule") {
+          const rawFile = args.filePath ? String(args.filePath).trim() : "";
+          if (!rawFile) throw new Error("Missing required argument: 'filePath' for action='dag_schedule'");
+          const absPath = this.resolveTargetPath(rawFile);
+          if (!fs.existsSync(absPath)) {
+            throw new Error(`Blueprint file not found: ${absPath}`);
+          }
+          const src = fs.readFileSync(absPath, "utf-8");
+          const dag = parseBlueprintSorryUsingDag(src);
+          const failedNodes = Array.isArray(args.failedNodes)
+            ? args.failedNodes.map((x: unknown) => String(x))
+            : [];
+          const refinement =
+            failedNodes.length > 0 ? buildGlobalRefinementFeedback(dag, failedNodes) : null;
+          const slicedContext =
+            args.symbol && dag.nodes.some((n) => n.name === String(args.symbol))
+              ? sliceIsolatedLemmaContext(src, dag, String(args.symbol))
+              : undefined;
+          if (String(args.format || "markdown").toLowerCase() === "json") {
+            return JSON.stringify({ dag, refinement, slicedContext }, null, 2);
+          }
+          const lines = [
+            `# Goedel-Architect Blueprint DAG Schedule: ${path.basename(absPath)}`,
+            `- **Acyclic:** ${dag.isAcyclic}`,
+            `- **Nodes:** ${dag.nodes.length} (${dag.unprovedNodes.length} unproved)`,
+            `- **Sink Theorems:** ${dag.sinks.join(", ") || "none"}`,
+            `- **Parallel Proving Waves (${dag.waves.length}):**`,
+            ...dag.waves.map((w, idx) => `  * Wave ${idx}: ${w.join(", ")}`),
+          ];
+          if (!dag.isAcyclic) {
+            lines.push(`- **Cycles Detected:** ${dag.cycles.map((c) => c.join(" -> ")).join("; ")}`);
+          }
+          if (refinement) {
+            lines.push(`- **Global Refinement:** ${refinement.recommendation}`);
+          }
+          return lines.join("\n");
         } else {
           return await this.executeTool("lean_blueprint_status", args);
         }
