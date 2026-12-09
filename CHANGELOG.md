@@ -5,6 +5,12 @@ All notable changes to `lean4-lsp-mcp` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Lean file outline (`lean_file_outline`)**: Added a read-only file
+  outline tool that reports imports and declaration ranges, kinds, and
+  type signatures. It uses live LSP `documentSymbol` ranges when
+  available, falls back to a deterministic source parse, confines reads
+  to the project and admitted module roots, and bounds large results.
+
 - **Completion in `lean_navigate`**: Added the `completion` operation for
   admitted-context `textDocument/completion` requests. Both
   `CompletionItem[]` and `CompletionList` payloads are supported, empty

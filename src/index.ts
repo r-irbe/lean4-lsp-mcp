@@ -46,6 +46,7 @@ import {
   type NavMode,
 } from "./navigation.ts";
 import { runKernelCensus } from "./kernel_census.ts";
+import { buildLeanFileOutline } from "./outline.ts";
 import { formatTreeShakeMarkdown, runLeanTreeShake } from "./tree_shake.ts";
 import {
   prepareAnySuperoptReplay,
@@ -545,6 +546,19 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
     annotations: {
       readOnlyHint: true,
     },
+  },
+  {
+    name: "lean_file_outline",
+    description: "Concise Lean file outline: imports plus theorem/lemma/def/class/structure/instance declarations with source ranges and type signatures. Uses live LSP documentSymbol ranges when available and falls back to a deterministic source parse.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Path to the Lean source file (absolute or project-relative)" },
+        maxDeclarations: { type: "integer", minimum: 1, maximum: 1000, description: "Maximum declarations to return (default: 200)" },
+      },
+      required: ["filePath"],
+    },
+    annotations: { readOnlyHint: true },
   },
   {
     name: "lean_diagnostics",
@@ -5511,6 +5525,78 @@ export class McpServer {
     return this.lakeManager.resolveTargetPath(filePath);
   }
 
+  private async fileOutline(args: any): Promise<string> {
+    const rawPath = args?.filePath ?? args?.path ?? args?.file;
+    if (typeof rawPath !== "string" || rawPath.length === 0 || rawPath.length > 4096 || /[\0\r\n]/.test(rawPath)) {
+      throw new Error("lean_file_outline: 'filePath' must be a non-empty path string");
+    }
+    const maxRaw = args?.maxDeclarations ?? 200;
+    const maxDeclarations = Number(maxRaw);
+    if (!Number.isInteger(maxDeclarations) || maxDeclarations < 1 || maxDeclarations > 1000) {
+      throw new Error("lean_file_outline: 'maxDeclarations' must be an integer from 1 to 1000");
+    }
+    if (path.extname(rawPath).toLowerCase() !== ".lean") {
+      throw new Error("lean_file_outline: expected a .lean source file");
+    }
+    const resolved = this.resolveTargetPath(rawPath);
+    let real: string;
+    try { real = fs.realpathSync(resolved); } catch {
+      throw new Error(`lean_file_outline: file not found: ${rawPath}`);
+    }
+    const roots = [this.projectRoot, ...(this.leanContext?.moduleRoots ?? [])].map((root) => {
+      try { return fs.realpathSync(root); } catch { return path.resolve(root); }
+    });
+    if (!roots.some((root) => real === root || real.startsWith(root + path.sep))) {
+      throw new Error("lean_file_outline: file is outside the project and admitted module roots");
+    }
+    const stat = fs.statSync(real);
+    if (!stat.isFile()) throw new Error("lean_file_outline: expected a regular .lean source file");
+    if (stat.size > 4 * 1024 * 1024) throw new Error("lean_file_outline: source exceeds the 4 MiB limit");
+    const source = fs.readFileSync(real, "utf8");
+
+    let symbols: unknown = [];
+    let mode: string | undefined;
+    let contextCertified: boolean | undefined;
+    let lspError: string | undefined;
+    try {
+      const envelope = JSON.parse(await this.lakeManager.navigate(
+        { operation: "documentSymbol", filePath: real }, this.ileanIndex,
+      ));
+      symbols = envelope.result;
+      mode = envelope.mode;
+      contextCertified = envelope.contextCertified;
+    } catch (err: any) {
+      lspError = String(err?.message || err).slice(0, 300);
+    }
+    const outline = buildLeanFileOutline(source, symbols, maxDeclarations);
+    const symbolCount = Array.isArray(symbols)
+      ? symbols.length
+      : (symbols && typeof symbols === "object" && Array.isArray((symbols as any).items)
+        ? (symbols as any).items.length
+        : 0);
+    const relative = path.relative(this.projectRoot, real);
+    const displayPath = relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : real;
+    const payload: Record<string, unknown> = {
+      filePath: displayPath,
+      route: symbolCount > 0 ? "live" : "source",
+      ...(mode ? { mode, contextCertified } : {}),
+      ...(lspError ? { lspFallback: true, lspError } : {}),
+      ...outline,
+    };
+    const render = (declarations: typeof outline.declarations, truncated: boolean) =>
+      JSON.stringify({ ...payload, declarations, truncated }, null, 2);
+    let text = render(outline.declarations, outline.truncated);
+    if (Buffer.byteLength(text, "utf8") > 256 * 1024) {
+      let declarations = outline.declarations;
+      while (declarations.length > 1) {
+        declarations = declarations.slice(0, Math.max(1, Math.floor(declarations.length / 2)));
+        text = render(declarations, true);
+        if (Buffer.byteLength(text, "utf8") <= 256 * 1024) break;
+      }
+    }
+    return text;
+  }
+
   private resolveGraphSourcePath(filePath: unknown): string | undefined {
     if (filePath === undefined) return;
     if (typeof filePath !== "string" || path.extname(filePath) !== ".lean") {
@@ -5847,6 +5933,9 @@ export class McpServer {
 
       case "lean_navigate":
         return await this.lakeManager.navigate(args, this.ileanIndex);
+
+      case "lean_file_outline":
+        return await this.fileOutline(args);
 
       case "lean_term_goal":
       case "lean_plain_term_goal": {

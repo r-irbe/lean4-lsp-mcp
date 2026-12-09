@@ -644,8 +644,8 @@ test("runSuperoptCli handles hermetic mock CLI, structured --json-errors, missin
   }
 });
 
-test("lean_superopt_replay MCP tool keeps 27 tools, supports discovery.v1 replay, and dispatches actions", async () => {
-  assert.equal(TOOL_DEFINITIONS.length, 27);
+test("lean_superopt_replay MCP tool keeps 28 tools, supports discovery.v1 replay, and dispatches actions", async () => {
+  assert.equal(TOOL_DEFINITIONS.length, 28);
   const toolDef = TOOL_DEFINITIONS.find((t) => t.name === "lean_superopt_replay");
   assert.ok(toolDef);
   assert.equal(toolDef.annotations?.readOnlyHint, true);
