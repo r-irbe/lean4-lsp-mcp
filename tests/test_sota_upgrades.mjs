@@ -346,12 +346,13 @@ console.log("Running SOTA Upgrades Test Suite...");
     assert.strictEqual(skill.role, "prover");
     assert.strictEqual(skill.projectRoot, tmpDir);
     assert(skill.allowedTools.includes("lean_multi_attempt"));
+    assert(skill.allowedTools.includes("lean_file_outline"));
     assert(
       skill.instructionsExcerpt.includes("project-domain-deltas.md"),
       "prioritizes and merges `*-domain-deltas.md` in skills-overrides/skills/"
     );
 
-    // Verify 5 canonical roles cover all 23 MCP tools + skill_aliases & packs resolution
+    // Verify 5 canonical roles cover all 24 MCP tools + skill_aliases & packs resolution
     const aliasedDispatch = JSON.parse(
       await server.executeTool("lean_skill_dispatch", {
         skillOrQuery: "lean-enforcement",
@@ -383,7 +384,7 @@ console.log("Running SOTA Upgrades Test Suite...");
       );
       for (const t of rp.allowedTools) allCoveredTools.add(t);
     }
-    assert.strictEqual(allCoveredTools.size, 23, `expected 5 canonical roles to cover all 23 MCP tools, got ${allCoveredTools.size}`);
+    assert.strictEqual(allCoveredTools.size, 24, `expected 5 canonical roles to cover all 24 MCP tools, got ${allCoveredTools.size}`);
 
     // 6g. lean_theorem_preflight
     const preflight = JSON.parse(
