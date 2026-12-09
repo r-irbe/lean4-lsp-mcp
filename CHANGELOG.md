@@ -2,10 +2,19 @@
 
 All notable changes to `lean4-lsp-mcp` are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Completion in `lean_navigate`**: Added the `completion` operation for
+  admitted-context `textDocument/completion` requests. Both
+  `CompletionItem[]` and `CompletionList` payloads are supported, empty
+  item lists are reported as empty, and large item lists retain
+  `isIncomplete` metadata while being bounded.
+
 ## [0.7.0] - 2026-11-07
 
 ### Added
-- **Live LSP navigation (`lean_navigate`, P1)**: Closed-enum semantic navigation tool covering `hover`, `definition`, `typeDefinition`, `declaration`, `implementation`, `references`, `documentSymbol`, `workspaceSymbol`, `findSymbol`, `prepareCallHierarchy`, `incomingCalls`, `outgoingCalls`, advertise-only `codeAction` (edits/commands stripped), offline `moduleImports`/`moduleImportedBy`, and zero-spawn `capabilities` introspection (`src/navigation.ts`, `src/index.ts`).
+- **Live LSP navigation (`lean_navigate`, P1)**: Closed-enum semantic navigation tool covering `hover`, `definition`, `typeDefinition`, `declaration`, `implementation`, `completion`, `references`, `documentSymbol`, `workspaceSymbol`, `findSymbol`, `prepareCallHierarchy`, `incomingCalls`, `outgoingCalls`, advertise-only `codeAction` (edits/commands stripped), offline `moduleImports`/`moduleImportedBy`, and zero-spawn `capabilities` introspection (`src/navigation.ts`, `src/index.ts`).
 - **Spawn-free admitted-context gate & refusal taxonomy**: Hoisted admission currency checks (compiler stat identity, toolchain pin, `lake-manifest.json` SHA-256) and warm-route binding strictly above `ensureSession` broker/lock/analyzer/process spawn, with structured `environment_unavailable: <reasonCode>: <operation>: <detail>` refusals (`admission-missing`, `context-changed`, `live-identity-unavailable`, `ambiguous-warm-route`, `artifact-unavailable`, `bounds-exceeded`) and `LEAN_NAV_REQUIRE_EXACT=1` / `requireExactNavigation` strict mode.
 - **Cold-open Lean 4 elaboration readiness**: `navigate()` waits on `$/lean/fileProgress` (`pending === 0`, tunable via `LEAN_NAV_READY_MS`) before querying live LSP methods and rejects premature null/empty replies on unfinished documents with `analysis_incomplete` rather than silent empty results.
 - **Formal lifecycle verification (`formal/navigation-lifecycle/`)**: Instantiated `NavigationLifecycle.tla` for the MCP navigation & `.ilean` generation state machine alongside `NavLifecycleAsBuilt.cfg` and 4 mutant ratchets (`MutNavSpawnBeforeAdmission`, `MutNavLateCapture`, `MutNavNoBeforeReset`, `MutNavDropSurvivor`), verified offline in `tests/test_tla_navigation_lifecycle.mjs`.

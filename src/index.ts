@@ -37,6 +37,8 @@ import {
   sanitizeAdvertisedActions,
   narrowFindSymbol,
   boundNavResult,
+  completionIsEmpty,
+  boundCompletionResult,
   resolveNavMode,
   NAV_CAPABILITIES,
   NAV_OPERATIONS,
@@ -525,7 +527,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "lean_navigate",
-    description: "Live Lean LSP navigation behind the admitted-context gate: hover, definition/typeDefinition/declaration/implementation, references, documentSymbol, workspaceSymbol/findSymbol (need exactly one warm session or a filePath), call hierarchy, advertise-only codeAction, and offline moduleImports/moduleImportedBy. With an admitted Lean context requests run in `exact` mode with no ambient fallback; without one, Lake projects run in `ambient` mode (results carry contextCertified:false) and everything else is refused. Refusals read `environment_unavailable: <admission-missing|context-changed|live-identity-unavailable|ambiguous-warm-route|artifact-unavailable|bounds-exceeded>: <operation>: <detail>` and never return an empty success. Mutations (rename, executeCommand, codeAction apply) are not exposed. Use operation=capabilities to introspect without starting a session.",
+    description: "Live Lean LSP navigation behind the admitted-context gate: hover, definition/typeDefinition/declaration/implementation, completion, references, documentSymbol, workspaceSymbol/findSymbol (need exactly one warm session or a filePath), call hierarchy, advertise-only codeAction, and offline moduleImports/moduleImportedBy. With an admitted Lean context requests run in `exact` mode with no ambient fallback; without one, Lake projects run in `ambient` mode (results carry contextCertified:false) and everything else is refused. Refusals read `environment_unavailable: <admission-missing|context-changed|live-identity-unavailable|ambiguous-warm-route|artifact-unavailable|bounds-exceeded>: <operation>: <detail>` and never return an empty success. Mutations (rename, executeCommand, codeAction apply) are not exposed. Use operation=capabilities to introspect without starting a session.",
     inputSchema: {
       type: "object",
       properties: {
@@ -3390,13 +3392,16 @@ export class FileWorkerManager {
       }
       if (op === "codeAction") result = sanitizeAdvertisedActions(result);
       if (op === "findSymbol") result = narrowFindSymbol(result, args.query!);
-      const empty = result === null || result === undefined || (Array.isArray(result) && result.length === 0);
+      const empty = op === "completion"
+        ? completionIsEmpty(result)
+        : result === null || result === undefined || (Array.isArray(result) && result.length === 0);
       if (empty && !analysisReady) {
         // Never report "no result" for a document the server has not finished.
         throw new Error(`analysis_incomplete: ${op} at ${location} returned nothing before the server finished processing the document; this is NOT an empty result - retry, or raise LEAN_NAV_READY_MS`);
       }
       if (result === null || result === undefined) result = [];
-      return envelope("live", boundNavResult(op, result), empty);
+      const bounded = op === "completion" ? boundCompletionResult(result) : boundNavResult(op, result);
+      return envelope("live", bounded, empty);
     } catch (err: any) {
       if (err instanceof NavRefusal) throw err;
       if (err instanceof ContentLimitError) throw new NavRefusal("bounds-exceeded", op, `${err.message} (${location})`);

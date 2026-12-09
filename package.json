@@ -210,7 +210,7 @@
       },
       {
         "name": "lean_navigate",
-        "description": "Admitted-context-gated live LSP navigation (hover, definition, typeDefinition, declaration, implementation, references, documentSymbol, workspaceSymbol, findSymbol, call hierarchy, advertise-only codeAction) and offline moduleImports/moduleImportedBy",
+        "description": "Admitted-context-gated live LSP navigation (hover, definition, typeDefinition, declaration, implementation, completion, references, documentSymbol, workspaceSymbol, findSymbol, call hierarchy, advertise-only codeAction) and offline moduleImports/moduleImportedBy",
         "access": "read",
         "scope": "workspace",
         "network": false
