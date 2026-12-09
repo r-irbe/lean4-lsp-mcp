@@ -17,6 +17,7 @@ import {
   planLeanInvocation,
   resolveProjectRoot,
   isLakeRoot,
+  hasLakePackages,
   leanEnvironmentFingerprint,
   captureLeanCompilerIdentity,
   leanInvocationEnv,
@@ -1692,7 +1693,7 @@ export class Lean4IleanIndex {
         if (
           fs.existsSync(path.join(scanCurr, "CLAUDE.md")) ||
           fs.existsSync(path.join(scanCurr, "AGENTS.md")) ||
-          (fs.existsSync(path.join(scanCurr, "packages")) && !fs.existsSync(path.join(scanCurr, "..", "packages")))
+          (hasLakePackages(scanCurr) && !hasLakePackages(path.dirname(scanCurr)))
         ) {
           wsRoot = scanCurr;
           break;
@@ -2868,7 +2869,7 @@ export class MultiPackageWorkspaceCoordinator {
       if (
         fs.existsSync(path.join(scanCurr, "CLAUDE.md")) ||
         fs.existsSync(path.join(scanCurr, "AGENTS.md")) ||
-        (fs.existsSync(path.join(scanCurr, "packages")) && !fs.existsSync(path.join(scanCurr, "..", "packages")))
+        (hasLakePackages(scanCurr) && !hasLakePackages(path.dirname(scanCurr)))
       ) {
         wsRoot = scanCurr;
         break;

@@ -289,7 +289,7 @@ try {
         const flags = await server.executeTool("lean_ffi", { action: "sysroot" });
         const expected = index === 1 ? prefixB : prefixA;
         const foreign = index === 1 ? prefixA : prefixB;
-        assert.ok(flags.includes(`-I${expected}/include`), flags);
+        assert.ok(flags.includes(`-I${path.join(expected, "include")}`), flags);
         assert.ok(!flags.includes(foreign), "no foreign target headers");
       }
       assert.deepEqual(probes, [a, b, a]);

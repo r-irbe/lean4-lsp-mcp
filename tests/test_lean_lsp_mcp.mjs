@@ -567,12 +567,15 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
         fs.utimesSync(distIndex, future, future);
     }
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bin-entry-"));
+    let child;
+    let closed;
     try {
-        const child = spawnChild(process.execPath, [binPath], {
+        child = spawnChild(process.execPath, [binPath], {
             cwd: tmp,
             env: { ...process.env, LEAN_SHM_PATH: path.join(tmp, "bin.shm"), NODE_NO_WARNINGS: "1" },
             stdio: ["pipe", "pipe", "pipe"]
         });
+        closed = new Promise((resolve) => child.once("close", resolve));
         const reply = await new Promise((resolve, reject) => {
             const t = setTimeout(() => reject(new Error("bin/lean-lsp-mcp.js timed out on initialize")), 5000);
             let outBuf = "";
@@ -589,13 +592,20 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
                 clearTimeout(t);
                 reject(new Error(`bin/lean-lsp-mcp.js exited early with code ${code}`));
             });
+            child.once("error", (error) => {
+                clearTimeout(t);
+                reject(error);
+            });
             child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n");
         });
         assert.strictEqual(reply.result.serverInfo.version, "0.7.0", "bin/lean-lsp-mcp.js starts stdio server via dist/index.js");
-        child.stdin.end();
-        child.kill("SIGTERM");
         console.log("  - bin/lean-lsp-mcp.js stdio entrypoint (fresh dist/index.js): PASS");
     } finally {
+        if (child) {
+            child.stdin.destroy();
+            child.kill("SIGTERM");
+            await closed;
+        }
         fs.rmSync(tmp, { recursive: true, force: true });
     }
 }

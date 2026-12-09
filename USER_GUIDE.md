@@ -9,6 +9,7 @@ This guide covers installation, MCP host configuration, interactive proof state 
 - **Node.js**: `>= 22.6.0`
 - **Lean 4 Toolchain**: `elan` and `lake` on `PATH` (optional for offline `.ilean` navigation and static analysis; required for live tactic goals and `lean_exec`)
 - **ast-grep (`sg`)**: Optional, required only for the `lean-rules` structural linter CLI.
+- **Python 3**: Required for the kernel census and Superopt adapters. If Python is outside PATH, set `PYTHON_BIN` to its executable.
 
 ### Global or NPX Install
 

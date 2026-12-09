@@ -70,7 +70,24 @@ test('invalid UTF-8 and unclassified NUL input fail rather than becoming binary 
 test('missing, empty and unreadable required paths do not pass',async(t)=>{
  const f=fixture(t);fs.unlinkSync(path.join(f.root,'README.md'));assert.equal((await checkUnicodeTree(f.root)).ok,false);
  f.write('README.md','restored');fs.unlinkSync(path.join(f.root,'src/sample.mjs'));assert.equal((await checkUnicodeTree(f.root)).ok,false);
- f.write('src/sample.mjs','restored');fs.chmodSync(path.join(f.root,'README.md'),0);assert.equal((await checkUnicodeTree(f.root)).ok,false);fs.chmodSync(path.join(f.root,'README.md'),0o600);
+ f.write('src/sample.mjs','restored');
+ const readme=path.join(f.root,'README.md');
+ if (process.platform === 'win32') {
+  const open=fs.openSync;
+  const denied=t.mock.method(fs,'openSync',(file,...args)=>{
+   if(file===readme) throw Object.assign(new Error('Access denied'),{code:'EACCES'});
+   return open(file,...args);
+  });
+  try {
+   const report=await checkUnicodeTree(f.root);
+   assert.equal(report.ok,false);
+   assert.ok(report.errors.some(x=>x.file==='README.md'&&x.kind==='coverage'&&x.detail==='File read failed'));
+  } finally {denied.mock.restore();}
+ } else {
+  fs.chmodSync(readme,0);
+  try {assert.equal((await checkUnicodeTree(f.root)).ok,false);}
+  finally {fs.chmodSync(readme,0o600);}
+ }
 });
 test('symlink and credential-like inputs are refused before content reads',async(t)=>{
  const f=fixture(t);fs.writeFileSync(path.join(f.parent,'sentinel'),'outside sentinel');fs.symlinkSync(path.join(f.parent,'sentinel'),path.join(f.root,'src/link.mjs'));

@@ -191,7 +191,7 @@ test("default file cap covers the largest known Lean trees (Mathlib+deps+toolcha
   try { assert.equal(Lean4IleanIndex.maxIleanFiles(), 65536); } finally { delete process.env.LEAN_ILEAN_MAX_FILES; }
 });
 
-test("captureLeanCompilerIdentity throws ENOENT on missing path and chmod invalidates ctimeNs", () => {
+test("captureLeanCompilerIdentity rejects a missing file and detects permission changes", () => {
   assert.throws(
     () => captureLeanCompilerIdentity(path.join(base, "nonexistent", "lean")),
     { code: "ENOENT" },
@@ -200,6 +200,10 @@ test("captureLeanCompilerIdentity throws ENOENT on missing path and chmod invali
   fs.writeFileSync(chmodTarget, "fixture", { mode: 0o755 });
   const beforeId = captureLeanCompilerIdentity(chmodTarget);
   assert.equal(isLeanCompilerIdentityCurrent(chmodTarget, beforeId), true);
-  fs.chmodSync(chmodTarget, 0o750);
-  assert.equal(isLeanCompilerIdentityCurrent(chmodTarget, beforeId), false);
+  try {
+    fs.chmodSync(chmodTarget, 0o555);
+    assert.equal(isLeanCompilerIdentityCurrent(chmodTarget, beforeId), false);
+  } finally {
+    fs.chmodSync(chmodTarget, 0o755);
+  }
 });

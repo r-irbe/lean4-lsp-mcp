@@ -446,9 +446,11 @@ test("discoverSuperoptRoot, resolveSuperoptRoot, and resolveSuperoptPython enfor
     fs.mkdirSync(path.join(fakeCheckout, "superopt"), { recursive: true });
     fs.writeFileSync(path.join(fakeCheckout, "superopt", "cli.py"), "# cli\n");
     fs.writeFileSync(path.join(fakeCheckout, "superopt", "ir_adapter.py"), "# ir\n");
-    fs.mkdirSync(path.join(fakeCheckout, ".venv", "bin"), { recursive: true });
-    const fakeVenvPy = path.join(fakeCheckout, ".venv", "bin", "python3");
-    fs.writeFileSync(fakeVenvPy, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const fakeVenvPy = process.platform === "win32"
+      ? path.join(fakeCheckout, ".venv", "Scripts", "python.exe")
+      : path.join(fakeCheckout, ".venv", "bin", "python3");
+    fs.mkdirSync(path.dirname(fakeVenvPy), { recursive: true });
+    fs.writeFileSync(fakeVenvPy, "interpreter identity fixture", { mode: 0o755 });
 
     // Untrusted Lean workspace with a decoy superopt/cli.py must never affect root discovery
     // (including in an isolated non-sibling layout that reaches the spawnSync probe path)
@@ -528,7 +530,7 @@ test("discoverSuperoptRoot, resolveSuperoptRoot, and resolveSuperoptPython enfor
       /environment_unavailable: LEAN_KERNEL_SUPEROPT_ROOT is set but empty/,
     );
 
-    // Python resolution order: explicit -> LEAN_SUPEROPT_PYTHON -> <root>/.venv/bin/python3 -> PYTHON_BIN -> python3
+    // A project's native virtual environment takes precedence over PYTHON_BIN and PATH.
     delete process.env.LEAN_SUPEROPT_PYTHON;
     delete process.env.PYTHON_BIN;
     assert.equal(resolveSuperoptPython("/custom/py", fakeCheckout), "/custom/py");
@@ -538,6 +540,22 @@ test("discoverSuperoptRoot, resolveSuperoptRoot, and resolveSuperoptPython enfor
     assert.equal(resolveSuperoptPython(undefined, fakeCheckout), fakeVenvPy);
     process.env.PYTHON_BIN = "/env/pybin";
     assert.equal(resolveSuperoptPython(undefined, tmpDir), "/env/pybin");
+    if (process.platform === "win32") {
+      const prevPath = process.env.PATH;
+      delete process.env.PYTHON_BIN;
+      try {
+        const bin = path.join(tmpDir, "bin");
+        fs.mkdirSync(bin);
+        process.env.PATH = bin;
+        fs.writeFileSync(path.join(bin, "python3.exe"), "");
+        assert.equal(resolveSuperoptPython(undefined, tmpDir), "python3.exe");
+        fs.writeFileSync(path.join(bin, "python.exe"), "");
+        assert.equal(resolveSuperoptPython(undefined, tmpDir), "python.exe");
+      } finally {
+        if (prevPath === undefined) delete process.env.PATH;
+        else process.env.PATH = prevPath;
+      }
+    }
   } finally {
     if (prevRoot === undefined) delete process.env.LEAN_KERNEL_SUPEROPT_ROOT;
     else process.env.LEAN_KERNEL_SUPEROPT_ROOT = prevRoot;

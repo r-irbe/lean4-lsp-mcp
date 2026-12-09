@@ -637,15 +637,16 @@ export function resolveSuperoptPython(explicitPython?: string, superoptRoot?: st
   if (envPyBin !== undefined && envPyBin.trim()) {
     return envPyBin.trim();
   }
+  if (process.platform === "win32") {
+    return findExecutableOnPath("python.exe") ? "python.exe" : "python3.exe";
+  }
   if (findExecutableOnPath("python3")) {
     return "python3";
   }
-  if (process.platform !== "win32") {
-    try {
-      if (fs.statSync("/usr/bin/python3").isFile()) return "/usr/bin/python3";
-    } catch {
-      // continue
-    }
+  try {
+    if (fs.statSync("/usr/bin/python3").isFile()) return "/usr/bin/python3";
+  } catch {
+    // continue
   }
   return "python3";
 }
@@ -702,7 +703,7 @@ export async function runSuperoptCli(options: SuperoptCliOptions): Promise<Recor
     : JSON.stringify(options.stdinPayload);
   const argv = ["-m", "superopt", "--json-errors", options.subcommand, ...(options.cliFlags ?? []), "--input", "-"];
 
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONIOENCODING: "utf-8" };
   if (root !== null) {
     env.PYTHONPATH = env.PYTHONPATH ? `${root}${path.delimiter}${env.PYTHONPATH}` : root;
   } else {
