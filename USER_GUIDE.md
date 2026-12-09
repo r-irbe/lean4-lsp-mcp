@@ -18,6 +18,23 @@ npm install -g lean4-lsp-mcp
 npx -y lean4-lsp-mcp
 ```
 
+### Native Lean Analyzer
+
+AutoSlim, declaration pruning, and analyzer-backed LSP use a native
+`lean-analyzer` executable. The npm package supplies one for Linux x86-64.
+On macOS, Windows, or another architecture, build and install the matching
+revision for your host.
+
+```sh
+cargo install --git https://github.com/r-irbe/lean-analyzer.git --rev 757566287425bb7cbf147c2343fe11959a62ec12 --locked --bin lean-analyzer
+```
+
+If you keep the executable outside Cargo's bin directory, set
+`LEAN_ANALYZER_BIN` to its absolute path in the MCP client environment.
+On Windows, use Lake for LSP sessions until the packaged analyzer revision
+supports Windows file URIs. The native analyzer can still serve AutoSlim and
+declaration pruning.
+
 ### Build from Source
 
 ```bash

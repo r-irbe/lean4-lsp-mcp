@@ -11,6 +11,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { McpServer, TOOL_DEFINITIONS } from "../src/index.ts";
+import { fakeLeanFixture } from "./superopt_fake_lean.mjs";
 import {
   DISCOVERY_SCHEMA_VERSION,
   SUPEROPT_DISCOVERY_SYMBOL,
@@ -644,7 +645,7 @@ test("runSuperoptCli handles hermetic mock CLI, structured --json-errors, missin
   }
 });
 
-test("lean_superopt_replay MCP tool keeps 27 tools, supports discovery.v1 replay, and dispatches actions", async () => {
+test("lean_superopt_replay MCP tool keeps 27 tools, supports discovery.v1 replay, and dispatches actions", async (t) => {
   assert.equal(TOOL_DEFINITIONS.length, 27);
   const toolDef = TOOL_DEFINITIONS.find((t) => t.name === "lean_superopt_replay");
   assert.ok(toolDef);
@@ -669,27 +670,11 @@ test("lean_superopt_replay MCP tool keeps 27 tools, supports discovery.v1 replay
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-mcp-disc-"));
   try {
-    const binDir = path.join(tmpDir, "bin");
-    fs.mkdirSync(binDir, { recursive: true });
-    const fakeLean = path.join(binDir, "lean");
+    const { compilerPath: fakeLean, write: writeFakeLean } = fakeLeanFixture(
+      t, tmpDir, SUPEROPT_REPLAY_LEAN_VERSION, SUPEROPT_DISCOVERY_SYMBOL,
+    );
     const modRoot = path.join(tmpDir, "mods");
     fs.mkdirSync(modRoot, { recursive: true });
-
-    const writeFakeLean = (axiomLine) => {
-      fs.writeFileSync(
-        fakeLean,
-        [
-          "#!/bin/sh",
-          'if [ "$1" = "--version" ]; then',
-          `  echo "Lean (version ${SUPEROPT_REPLAY_LEAN_VERSION}, x86_64)"`,
-          "  exit 0",
-          "fi",
-          "cat >/dev/null",
-          `echo "'${SUPEROPT_DISCOVERY_SYMBOL}' ${axiomLine}"`,
-        ].join("\n"),
-        { mode: 0o755 },
-      );
-    };
 
     writeFakeLean("depends on axioms: [propext]");
     const srv = new McpServer(tmpDir, {
@@ -742,7 +727,7 @@ test("lean_superopt_replay MCP tool keeps 27 tools, supports discovery.v1 replay
   }
 });
 
-test("lean_superopt_replay verifyLean verifies tied_portfolio candidates and reports aggregate failures", async () => {
+test("lean_superopt_replay verifyLean verifies tied_portfolio candidates and reports aggregate failures", async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-portfolio-mock-"));
   try {
     const mockRoot = path.join(tmpDir, "mock-superopt");
@@ -813,36 +798,15 @@ test("lean_superopt_replay verifyLean verifies tied_portfolio candidates and rep
       ].join("\n"),
     );
 
-    const binDir = path.join(tmpDir, "bin");
-    fs.mkdirSync(binDir, { recursive: true });
-    const fakeLean = path.join(binDir, "lean");
+    const { compilerPath: fakeLean, write } = fakeLeanFixture(
+      t, tmpDir, SUPEROPT_REPLAY_LEAN_VERSION, SUPEROPT_DISCOVERY_SYMBOL,
+    );
     const modRoot = path.join(tmpDir, "mods");
     fs.mkdirSync(modRoot, { recursive: true });
     const countFile = path.join(tmpDir, "lean_calls.txt");
 
-    const writeFakeLean = (failOnTerm = "") => {
-      fs.writeFileSync(countFile, "");
-      fs.writeFileSync(
-        fakeLean,
-        [
-          "#!/bin/sh",
-          'if [ "$1" = "--version" ]; then',
-          `  echo "Lean (version ${SUPEROPT_REPLAY_LEAN_VERSION}, x86_64)"`,
-          "  exit 0",
-          "fi",
-          `echo "call" >> ${JSON.stringify(countFile)}`,
-          "INPUT=$(cat)",
-          failOnTerm
-            ? `if printf '%s' "$INPUT" | grep -qF ${JSON.stringify(failOnTerm)}; then`
-            : "if false; then",
-          `  echo "'${SUPEROPT_DISCOVERY_SYMBOL}' depends on axioms: [propext, sorryAx]"`,
-          "else",
-          `  echo "'${SUPEROPT_DISCOVERY_SYMBOL}' depends on axioms: [propext]"`,
-          "fi",
-        ].join("\n"),
-        { mode: 0o755 },
-      );
-    };
+    const writeFakeLean = (failOnTerm = "") =>
+      write("depends on axioms: [propext]", { countFile, failOnTerm });
 
     writeFakeLean("");
     const srv = new McpServer(tmpDir, {
@@ -1281,7 +1245,9 @@ test("package.json files allowlist ships runtime assets and excludes src, tests,
   assert.ok(Array.isArray(pkg.files), "package.json must define an explicit files allowlist");
   assert.equal(pkg.scripts?.prepack, "npm run build");
 
-  const packOut = execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
+  const npmCli = process.env.npm_execpath;
+  const packArgs = ["pack", "--dry-run", "--ignore-scripts", "--json"];
+  const packOut = execFileSync(npmCli ? process.execPath : "npm", npmCli ? [npmCli, ...packArgs] : packArgs, {
     cwd: path.resolve(import.meta.dirname, ".."),
     encoding: "utf8",
   });

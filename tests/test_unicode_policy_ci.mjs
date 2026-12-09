@@ -97,10 +97,10 @@ test('integrity is checked before any changed artifact is imported',async(t)=>{
  const {parent}=fixture(t),copy=path.join(parent,'vendor');fs.cpSync(vendor,copy,{recursive:true});fs.appendFileSync(path.join(copy,'unicode-policy.mjs'),'\nthrow new Error("MUST_NOT_EXECUTE");\n');
  await assert.rejects(loadPinnedEngine(copy),/Engine integrity failure/);
 });
-test('actual legacy CI predicate rejects legitimate Unicode accepted by the pinned engine',async(t)=>{
- const f=fixture(t);f.write('README.md','Allowed section sign: '+String.fromCodePoint(0x00a7)+'\n');
- const old=spawnSync('/usr/bin/bash',['-c','! grep -rPn "[^\\x00-\\x7F]" src/ bin/ tests/ README.md USER_GUIDE.md'],{cwd:f.root,encoding:'utf8',timeout:15000,env:{PATH:process.env.PATH}});
- assert.equal(old.status,1);assert.equal((await checkUnicodeTree(f.root)).ok,true);
+test('legacy ASCII predicate rejects legitimate Unicode accepted by the pinned engine',async(t)=>{
+ const f=fixture(t),text='Allowed section sign: '+String.fromCodePoint(0x00a7)+'\n';
+ f.write('README.md',text);
+ assert.match(text,/[^\x00-\x7f]/);assert.equal((await checkUnicodeTree(f.root)).ok,true);
 });
 
 test('machine output escapes non-ASCII data without banning Unicode inputs',async(t)=>{

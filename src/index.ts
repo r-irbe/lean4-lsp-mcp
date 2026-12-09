@@ -105,6 +105,7 @@ export * from "./sota_engines.ts";
 import {
   formatAutoSlimMarkdown,
   formatAutoSlimBatchMarkdown,
+  resolveLeanAnalyzerBin,
   runKernelVerifiedAutoSlim,
   type AutoSlimOptions,
   type AutoSlimBatchReport,
@@ -1497,6 +1498,7 @@ export class Lean4IleanIndex {
   /** constant id "Module.name" -> declarations that reference it. */
   private refToDecls: Map<string, Set<string>> = new Map();
   private lastScanTime: number = 0;
+  private scannedDirectoryMtimes = new Map<string, number>();
 
   private context?: LeanContext;
   private scannedFiles = 0;
@@ -1558,6 +1560,7 @@ export class Lean4IleanIndex {
     this.generation++;
     this.cache.clear();
     this.parsedFileCache.clear();
+    this.scannedDirectoryMtimes.clear();
     this.visitedParseKeys.clear();
     this.discoveredLakeRoots = [];
     this.cacheHits = 0;
@@ -1647,6 +1650,7 @@ export class Lean4IleanIndex {
   public refresh(): void {
     this.generation++;
     this.cache.clear();
+    this.scannedDirectoryMtimes.clear();
     this.visitedParseKeys.clear();
     this.cacheHits = 0;
     this.cacheMisses = 0;
@@ -1804,8 +1808,16 @@ export class Lean4IleanIndex {
 
   public hasNewerBuilds(): boolean {
     if (this.hasModifiedCachedFiles()) return true;
+    for (const [dir, mtimeMs] of this.scannedDirectoryMtimes) {
+      try {
+        if (fs.statSync(dir).mtimeMs !== mtimeMs) return true;
+      } catch {
+        return true;
+      }
+    }
     if (this.context) {
       return this.admittedIleanRoots().some((r) => {
+        if (this.scannedDirectoryMtimes.has(r)) return false;
         try { return fs.existsSync(r) && fs.statSync(r).mtimeMs > this.lastScanTime; } catch { return false; }
       });
     }
@@ -1839,6 +1851,7 @@ export class Lean4IleanIndex {
       }
     }
     for (const r of checkRoots) {
+      if (this.scannedDirectoryMtimes.has(r)) continue;
       if (fs.existsSync(r)) {
         try {
           const stat = fs.statSync(r);
@@ -1853,7 +1866,9 @@ export class Lean4IleanIndex {
 
   private scanDir(dir: string): void {
     try {
+      const { mtimeMs } = fs.statSync(dir);
       const entries = fs.readdirSync(dir, { withFileTypes: true });
+      this.scannedDirectoryMtimes.set(dir, mtimeMs);
       for (const entry of entries) {
         const fullPath = path.join(dir, entry.name);
         if (entry.isDirectory()) {
@@ -2675,11 +2690,18 @@ export class LakeBuildGuard {
     return path.join(leanRoot, ".lake", "build", ".lake.lock");
   }
 
-  public static checkLock(leanRoot: string): BuildLockStatus {
-    return this.inspectBuildActivity(leanRoot);
+  public static getGlobalWorkspaceLockPaths(): string[] {
+    const tempLock = path.join(os.tmpdir(), "lean_global_workspace.lock");
+    return process.platform === "linux"
+      ? ["/dev/shm/lean_global_workspace.lock", tempLock]
+      : [tempLock];
   }
 
-  public static inspectBuildActivity(leanRoot: string): BuildLockStatus {
+  public static checkLock(leanRoot: string, globalLockPaths = this.getGlobalWorkspaceLockPaths()): BuildLockStatus {
+    return this.inspectBuildActivity(leanRoot, globalLockPaths);
+  }
+
+  public static inspectBuildActivity(leanRoot: string, globalLockPaths = this.getGlobalWorkspaceLockPaths()): BuildLockStatus {
     const lockPath = this.getLockFilePath(leanRoot);
 
     if (fs.existsSync(lockPath)) {
@@ -2711,37 +2733,8 @@ export class LakeBuildGuard {
       }
     }
 
-    // Check global workspace build lock across all parallel packages
-    const globalLockPaths = [
-      "/dev/shm/lean_global_workspace.lock",
-      path.join(os.tmpdir(), "lean_global_workspace.lock"),
-    ];
-    for (const gLock of globalLockPaths) {
-      if (fs.existsSync(gLock)) {
-        try {
-          const raw = fs.readFileSync(gLock, "utf-8");
-          const meta = JSON.parse(raw);
-          const pid = Number(meta.pid);
-          if (pid && this.isPidAlive(pid)) {
-            return {
-              isLocked: true,
-              pid,
-              lane: meta.packageName || meta.lane || "multi-package-build",
-              source: "global_workspace_lock",
-              detail: `Active workspace build in package '${meta.packageName || "unknown"}' by PID ${pid}`,
-            };
-          } else {
-            try {
-              fs.unlinkSync(gLock);
-            } catch {
-              // Ignore unlink race
-            }
-          }
-        } catch {
-          // Ignore parse errors on transient lockfiles
-        }
-      }
-    }
+    const globalActivity = this.inspectGlobalBuildActivity(globalLockPaths);
+    if (globalActivity) return globalActivity;
 
     try {
       const pgrepOut = execSync("pgrep -f 'lake (build|compile|env)'", {
@@ -2766,6 +2759,40 @@ export class LakeBuildGuard {
     }
 
     return { isLocked: false, source: "none" };
+  }
+
+  public static inspectGlobalBuildActivity(globalLockPaths = this.getGlobalWorkspaceLockPaths()): BuildLockStatus | undefined {
+    for (const gLock of globalLockPaths) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(gLock, "utf-8"));
+        const pid = Number(meta?.pid);
+        if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) {
+          throw new Error("Missing or invalid lock owner");
+        }
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          // Inspection must not unlink a file a new owner may have replaced.
+          if ((error as NodeJS.ErrnoException).code === "ESRCH") continue;
+        }
+        return {
+          isLocked: true,
+          pid,
+          lane: meta.packageName || meta.lane || "multi-package-build",
+          source: "global_workspace_lock",
+          detail: `Workspace build in package '${meta.packageName || "unknown"}' reports PID ${pid}`,
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        return {
+          isLocked: true,
+          source: "global_workspace_lock",
+          detail: `Cannot verify workspace build lock at ${gLock}`,
+        };
+      }
+    }
+
+    return undefined;
   }
 
   /**
@@ -3526,19 +3553,16 @@ export class FileWorkerManager {
     const lakeLocked =
       fs.existsSync(path.join(leanRoot, ".lake", "build", ".lake.lock")) ||
       fs.existsSync(path.join(leanRoot, "lake.lock")) ||
-      fs.existsSync("/dev/shm/lean_global_workspace.lock");
-    const analyzerBinCandidates = [
-      process.env.LEAN_ANALYZER_BIN || "",
-      path.resolve(__dirname, "../bin/lean-analyzer"),
-      path.join(os.homedir(), ".local", "bin", "lean-analyzer"),
-      path.resolve(__dirname, "../../lean-analyzer/target/release/lean-analyzer"),
-    ].filter(Boolean).map((p) => path.resolve(p));
-    const analyzerBin = analyzerBinCandidates.find((p) => fs.existsSync(p)) || null;
+      LakeBuildGuard.inspectGlobalBuildActivity() !== undefined;
+    const analyzerBin = resolveLeanAnalyzerBin();
     const useAnalyzerLsp =
       process.env.LEAN_ANALYZER_LSP === "1" || (lakeLocked && analyzerBin !== null);
 
     if (lakeLocked && !analyzerBin) {
       throw new Error("environment_unavailable: Lake workspace is locked and no lock-safe analyzer is available");
+    }
+    if (useAnalyzerLsp && !analyzerBin) {
+      throw new Error("environment_unavailable: LEAN_ANALYZER_LSP requires a native lean-analyzer binary");
     }
     if (!this.leanContext && !useAnalyzerLsp && !isLakeRoot(leanRoot)) {
       throw new Error("environment_unavailable: standalone Lean LSP requires a trusted exact compiler and explicitly admitted module roots; supply LeanContext or use a Lake project");
