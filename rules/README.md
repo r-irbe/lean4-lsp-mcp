@@ -14,6 +14,20 @@ lean-rules [files-or-dirs...] [--profile=core|default|kernel|fluid-pde|p2m|all] 
 - **Fluid-PDE (`--profile=fluid-pde`, 21 rules)**: Core rules + the 5 continuum PDE envelope guards (`rule-lean-no-unbounded-{gevrey-norm,logarithmic-gradient,piola-drift,reynolds-stress,swirl-amplification}`).
 - **All (`--profile=all`, 24 rules)**: Evaluates all universal and profile-scoped rules (honoring per-rule `paths:` globs when present).
 
+## Rule catalog (`rule-catalog.v1.json`)
+
+`rule-catalog.v1.json` is the machine-readable index of this directory: one entry per rule
+YAML with `rule_id`, `file`, `family` (`reliability|maintainability|performance|security`),
+`canonical_concept`, `severity_default`, `confidence` and `status`. Consumers that cannot
+parse YAML (for example stdlib-only Python gates in `proof-skills`) resolve rule ids against
+it.
+
+`node tools/check-rule-catalog.mjs` (CI and `npm test`) fails when the two drift: a YAML
+without an entry, an entry without a YAML, a severity or file mismatch, duplicate ids or
+concepts, or a YAML that `lean-rules` would silently skip (`language` not exactly `Lean`,
+missing `id` or `rule`). Adding a rule therefore means adding its catalog entry in the same
+change.
+
 ## Code vs prose (`scope`)
 
 `lean-rules` matches a rule's regex against **masked code**: comments (`--`,

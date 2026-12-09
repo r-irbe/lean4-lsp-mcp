@@ -2,6 +2,16 @@
 
 All notable changes to `lean4-lsp-mcp` are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Lean rule catalog (`rules/rule-catalog.v1.json`)**: Machine-readable index of the
+  24-rule `lean-rules` corpus (family, canonical concept, default severity, confidence,
+  status), shipped in the npm package so YAML-free consumers can resolve rule ids.
+- **Catalog parity gate (`tools/check-rule-catalog.mjs`)**: CI and `npm test` fail when a
+  rule YAML and its catalog entry drift, and when a YAML would be silently skipped by
+  `lean-rules` (`language` not exactly `Lean`, missing `id` or `rule`).
+
 ## [0.7.0] - 2026-11-07
 
 ### Added
