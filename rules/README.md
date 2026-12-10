@@ -88,7 +88,8 @@ wording, set `scope: any`; otherwise leave it out.
     - Flags unscoped module-root `open Classical` or `attribute [instance] Classical.propDecidable` outside `section ... end` or `open scoped Classical in`.
 
 19. `rule-lean-proof-length`:
-    - Flags monolithic `by` proof scripts exceeding 500 lines to encourage intermediate lemma decomposition.
+    - Flags ordinary `theorem` and `lemma` tactic bodies exceeding 500 nonblank code lines.
+    - The `theorem-proof` scope matches each masked tactic body separately and reports its declaration line. Source indentation bounds the scan. Lean elaboration governs unusual syntax.
 
 20. `rule-lean-public-docstring-mandate` (`severity: info`, `scope: any`):
     - Opt-in (`--min-severity info`) check that non-`private` `def`/`theorem`/`lemma` declarations carry a preceding `/-- ... -/` docstring.

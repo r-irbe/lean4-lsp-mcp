@@ -130,6 +130,32 @@ test("all 7 O6 rule-test YAML suites pass valid and invalid cases (plus 500+ lin
   }
 });
 
+test("proof length stops at the next command and ignores trailing prose", () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "lean-proof-span-"));
+  try {
+    const target = path.join(work, "bounded.lean");
+    const short = "theorem short : True := by\n  trivial\n";
+    const next = "def unrelated :=\n" + "  -- unrelated\n".repeat(505) + "  true\n";
+    const findings = (source) => {
+      fs.writeFileSync(target, source);
+      return runScan({ rulesDir, targets: [target] }).findings
+        .filter((finding) => finding.ruleId === "rule-lean-proof-length")
+        .map((finding) => finding.line);
+    };
+    assert.deepEqual(findings(short + "\n".repeat(502) + next), []);
+    assert.deepEqual(findings(short + "/-\n" + "  proof prose\n".repeat(505) + "-/\n" + next), []);
+    const first = "section\n  theorem first : True := by\n" + "    skip\n".repeat(499) + "    trivial\n";
+    const second = "  @[simp] theorem second : True :=\n    by\n";
+    const body = "      skip\n".repeat(500);
+    assert.deepEqual(findings(first + second + "      trivial\nend\n"), []);
+    assert.deepEqual(findings(first + second + body + "      trivial\nend\n"), [503]);
+    const nested = "theorem header (h : True := by\n" + "  skip\n".repeat(505) + "  trivial) : True := by\n  exact h\n";
+    assert.deepEqual(findings(nested), []);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test("parseArgs accepts inline --flag=value, space-separated --profile kernel, and rejects unknown flags", () => {
   const inline = parseArgs([
     "--profile=kernel",
