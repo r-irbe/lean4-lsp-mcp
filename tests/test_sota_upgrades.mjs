@@ -354,6 +354,15 @@ console.log("Running SOTA Upgrades Test Suite...");
     );
 
     // Verify 5 canonical roles cover all 28 MCP tools + skill_aliases & packs resolution
+    const toolkit = path.join(tmpDir, "skills");
+    const registryDir = path.join(toolkit, "agents", "facets");
+    const packSkill = path.join(toolkit, "packs", "applied-strategy", "skills", "math-strategy-studio");
+    fs.mkdirSync(registryDir, { recursive: true });
+    fs.mkdirSync(packSkill, { recursive: true });
+    fs.writeFileSync(path.join(registryDir, "registry.json"), JSON.stringify({
+      skill_aliases: { "lean-enforcement": "lean-verification-gate" },
+    }));
+    fs.writeFileSync(path.join(packSkill, "SKILL.md"), "# Math Strategy Studio\n");
     const aliasedDispatch = JSON.parse(
       await server.executeTool("lean_skill_dispatch", {
         skillOrQuery: "lean-enforcement",
