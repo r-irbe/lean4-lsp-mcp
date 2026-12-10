@@ -13,6 +13,7 @@
 | Inspect expected type of a hole `_` or subterm | `lean_goal` (`target: "term"`) | ~50-200 ms | Yes |
 | Get ranked tactic advice, route hints, & static abstract-interpretation certificates (`NatSubTruncation`, `NatDivModByZero`) | `lean_goal` (`target: "altproof"`) or `lean_metrics` (`action: "altproof"`) | < 10 ms (offline) / ~100 ms (live) | Optional |
 | Get all compiler errors, warnings, & unsolved goals for a file | `lean_diagnostics` | ~100-500 ms | Yes |
+| Get imports and declaration signatures/ranges without reading the whole file | `lean_file_outline` | ~100-500 ms live, < 10 ms source fallback | Optional |
 | Test if a theorem statement is false before proving it | `lean_counterexample_search` | ~2-15 s | No (isolated scratch process) |
 | Find where a theorem/def/structure is defined (file & line) | `lean_lookup_symbol` | < 5 ms | **No** (reads `.ilean` cache) |
 | Find what constants a declaration uses or what uses it | `lean_decl_references` | < 5 ms | **No** (reads `.ilean` cache) |
