@@ -13,6 +13,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { LeanAbstractInterpreter } from "./abstract_interpreter.ts";
 import { auditLeanProofFidelity } from "./proof_fidelity_audit.ts";
 
@@ -1072,7 +1073,7 @@ export function dispatchLeanSkill(
     throw new Error("Missing required argument: 'skillOrQuery'");
   }
 
-  const skillsRepoDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../..");
+  const skillsRepoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
   const candidateToolkitRoots = [
     skillsRepoDir,
     path.join(projectRoot, "skills"),
