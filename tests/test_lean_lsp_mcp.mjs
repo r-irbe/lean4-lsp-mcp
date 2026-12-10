@@ -98,6 +98,11 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
     });
     assert(listRes && Array.isArray(listRes.result.tools), "tools list is array");
     const toolNames = listRes.result.tools.map(t => t.name);
+    assert.strictEqual(toolNames.length, 28, "Exposes 28 canonical tools including autoslim, the three graph engines, lean_superopt_replay, and lean_file_outline");
+
+    const expectedTools = [
+        "lean_goal", "lean_search", "lean_blueprint", "lean_metrics", "lean_ffi", "lean_exec", "lean_resync",
+        "lean_lookup_symbol", "lean_module_hierarchy", "lean_axiom_closure", "lean_navigate", "lean_file_outline", "lean_diagnostics",
     assert.strictEqual(toolNames.length, 32, "Exposes 32 canonical tools including interactive Lean tooling");
 
     const expectedTools = [

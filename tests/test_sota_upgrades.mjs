@@ -365,13 +365,20 @@ console.log("Running SOTA Upgrades Test Suite...");
     fs.writeFileSync(path.join(packSkill, "SKILL.md"), "# Math Strategy Studio\n");
     const aliasedDispatch = JSON.parse(
       await server.executeTool("lean_skill_dispatch", {
-        skillOrQuery: "lean-enforcement",
+        skillOrQuery: alias,
         role: "auditor",
         projectRoot: tmpDir,
       })
     );
+    const unaliased = await dispatchAlias();
+    assert.strictEqual(unaliased.skill, alias);
+    assert.strictEqual(unaliased.aliasedFrom, undefined);
+
+    fs.writeFileSync(registry, JSON.stringify({ skill_aliases: { [alias]: "lean-verification-gate" } }));
+    const aliasedDispatch = await dispatchAlias();
     assert.strictEqual(aliasedDispatch.skill, "lean-verification-gate", "resolves retired skill alias via registry.json");
-    assert.strictEqual(aliasedDispatch.aliasedFrom, "lean-enforcement");
+    assert.strictEqual(aliasedDispatch.aliasedFrom, alias);
+    assert.strictEqual(aliasedDispatch.sourcePath, verificationSkill);
 
     const packDispatch = JSON.parse(
       await server.executeTool("lean_skill_dispatch", {

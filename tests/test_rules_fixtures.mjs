@@ -130,6 +130,32 @@ test("all 7 O6 rule-test YAML suites pass valid and invalid cases (plus 500+ lin
   }
 });
 
+test("proof length stops at the next command and ignores trailing prose", () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "lean-proof-span-"));
+  try {
+    const target = path.join(work, "bounded.lean");
+    const short = "theorem short : True := by\n  trivial\n";
+    const next = "def unrelated :=\n" + "  -- unrelated\n".repeat(505) + "  true\n";
+    const findings = (source) => {
+      fs.writeFileSync(target, source);
+      return runScan({ rulesDir, targets: [target] }).findings
+        .filter((finding) => finding.ruleId === "rule-lean-proof-length")
+        .map((finding) => finding.line);
+    };
+    assert.deepEqual(findings(short + "\n".repeat(502) + next), []);
+    assert.deepEqual(findings(short + "/-\n" + "  proof prose\n".repeat(505) + "-/\n" + next), []);
+    const first = "section\n  theorem first : True := by\n" + "    skip\n".repeat(499) + "    trivial\n";
+    const second = "  @[simp] theorem second : True :=\n    by\n";
+    const body = "      skip\n".repeat(500);
+    assert.deepEqual(findings(first + second + "      trivial\nend\n"), []);
+    assert.deepEqual(findings(first + second + body + "      trivial\nend\n"), [503]);
+    const nested = "theorem header (h : True := by\n" + "  skip\n".repeat(505) + "  trivial) : True := by\n  exact h\n";
+    assert.deepEqual(findings(nested), []);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test("parseArgs accepts inline --flag=value, space-separated --profile kernel, and rejects unknown flags", () => {
   const inline = parseArgs([
     "--profile=kernel",
@@ -449,6 +475,30 @@ test("rule-lean-naming-hygiene fires on hidden Unicode, non-leading BOM, homogly
       const hits = res.findings.filter((f) => f.ruleId === "rule-lean-naming-hygiene");
       assert.equal(hits.length, 0, `${fname} falsely triggered rule-lean-naming-hygiene: ${JSON.stringify(hits)}`);
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("--json output survives a slow pipe reader (no truncation at the 64 KiB pipe buffer)", { skip: process.platform === "win32" }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lean-rules-flush-"));
+  try {
+    for (let i = 0; i < 400; i++) {
+      fs.writeFileSync(path.join(tmp, `F${i}.lean`), `theorem t${i} : ${i} = ${i} := by\n  sorry\n`, "utf-8");
+    }
+    // The reader starts draining only after the engine has finished; an
+    // immediate process.exit() there drops everything past one pipe buffer.
+    const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+    const res = spawnSync(
+      "/bin/sh",
+      ["-c", `${q(process.execPath)} ${q(cliPath)} ${q(tmp)} --json --profile=default 2>/dev/null | (sleep 0.5; cat)`],
+      { encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.stdout.length > 65_536, `fixture must exceed one pipe buffer, got ${res.stdout.length} B`);
+    const report = JSON.parse(res.stdout);
+    assert.equal(report.fileCount, 400);
+    assert.equal(report.findings.filter((f) => f.ruleId === "rule-lean-no-sorry-cheat").length, 400);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
