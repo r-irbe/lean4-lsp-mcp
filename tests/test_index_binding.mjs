@@ -68,6 +68,28 @@ test("with the default interval, back-to-back hits do not re-scan", () => {
   assert.equal(idx.getGeneration(), g, "hit-path currency checks are rate limited");
 });
 
+test("a new .ilean in an existing nested directory refreshes the index", () => {
+  const dir = mkRoot("ModNested", "symExisting");
+  const nested = path.join(dir, "Nested");
+  fs.mkdirSync(nested);
+  const later = new Date(Date.now() + 1000);
+  fs.utimesSync(dir, later, later);
+  const idx = new Lean4IleanIndex(project, ctx(dir));
+  idx.refresh();
+  assert.ok(idx.lookupSymbol("symExisting"));
+
+  fs.writeFileSync(path.join(nested, "Added.ilean"), JSON.stringify({
+    module: "Nested.Added",
+    decls: { "Nested.Added.proved": [12, 0] },
+    directImports: ["ModNested"],
+  }));
+  fs.utimesSync(nested, later, later);
+  assert.equal(idx.hasNewerBuilds(), true);
+  assert.equal(idx.lookupSymbol("Nested.Added.proved")?.line, 13);
+  assert.deepEqual(idx.getModuleImports("Nested.Added"), ["ModNested"]);
+  assert.equal(idx.hasNewerBuilds(), false, "the observed directory change is consumed");
+});
+
 test("hasModule distinguishes an unknown module from one with no imports", () => {
   const idx = new Lean4IleanIndex(project, ctx(rootA));
   idx.refresh();

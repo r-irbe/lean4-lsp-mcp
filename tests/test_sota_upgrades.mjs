@@ -372,7 +372,7 @@ console.log("Running SOTA Upgrades Test Suite...");
       })
     );
     assert.strictEqual(packDispatch.skill, "math-strategy-studio", "resolves opt-in pack skill via packs/*/skills/");
-    assert(packDispatch.sourcePath.includes("packs/applied-strategy/skills/math-strategy-studio/SKILL.md"));
+    assert.strictEqual(packDispatch.sourcePath, path.join(packSkill, "SKILL.md"));
 
     const allCoveredTools = new Set();
     for (const rName of ["specifier", "prover", "auditor", "editor", "gardener"]) {
