@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import cp from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "../src/index.ts";
 
@@ -24,14 +26,22 @@ try {
   console.log("  - Lean stdin EOF delivery: PASS");
 
   const bareDir = fs.mkdtempSync(path.join(os.tmpdir(), "lean-exec-timeout-"));
-  const origPath = process.env.PATH || "";
+  const { execFileSync, spawn } = cp;
   try {
-    const fakeBin = path.join(bareDir, "bin");
-    fs.mkdirSync(fakeBin, { recursive: true });
-    const fakeLean = path.join(fakeBin, "lean");
-    fs.writeFileSync(fakeLean, "#!/bin/sh\nsleep 5\n", "utf-8");
-    fs.chmodSync(fakeLean, 0o755);
-    process.env.PATH = `${fakeBin}${path.delimiter}${origPath}`;
+    const explicitBin = path.join(bareDir, "explicit-toolchain", "bin");
+    fs.mkdirSync(explicitBin, { recursive: true });
+    const explicitLean = path.join(explicitBin, process.platform === "win32" ? "lean.exe" : "lean");
+    fs.writeFileSync(explicitLean, "compiler identity fixture", { mode: 0o755 });
+    // Fix the fixture version while exercising the asynchronous timeout with a real child.
+    cp.execFileSync = (command, args, options) => command === explicitLean && args[0] === "--version"
+      ? "Lean (version 4.35.0, fixture)"
+      : execFileSync(command, args, options);
+    cp.spawn = (command, args, options) => {
+      assert.ok(command === "lean" || command === explicitLean, command);
+      assert.deepEqual(args, ["--stdin"]);
+      return spawn(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], options);
+    };
+    syncBuiltinESMExports();
     const timeoutServer = new McpServer(bareDir);
     const frame = await timeoutServer.handleMessage({
       jsonrpc: "2.0",
@@ -47,15 +57,6 @@ try {
     assert.match(text, /^Error:\s*timeout_expired\b/, `expected timeout_expired output, got: ${text}`);
     console.log("  - Lean exec timeout_expired returns isError: true: PASS");
 
-    const explicitBin = path.join(bareDir, "explicit-toolchain", "bin");
-    fs.mkdirSync(explicitBin, { recursive: true });
-    const explicitLean = path.join(explicitBin, "lean");
-    fs.writeFileSync(
-      explicitLean,
-      "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit deadbeef, Release)\"\n  exit 0\nfi\nsleep 5\n",
-      "utf-8",
-    );
-    fs.chmodSync(explicitLean, 0o755);
     const explicitModRoot = path.join(bareDir, "explicit-modules");
     fs.mkdirSync(explicitModRoot, { recursive: true });
     const explicitFrame = await timeoutServer.handleMessage({
@@ -80,7 +81,9 @@ try {
     assert.match(explicitText, /^Error:\s*timeout_expired\b/, `expected explicit timeout_expired output, got: ${explicitText}`);
     console.log("  - Lean exec explicit-context timeout_expired returns isError: true: PASS");
   } finally {
-    process.env.PATH = origPath;
+    cp.execFileSync = execFileSync;
+    cp.spawn = spawn;
+    syncBuiltinESMExports();
     fs.rmSync(bareDir, { recursive: true, force: true });
   }
 } finally {

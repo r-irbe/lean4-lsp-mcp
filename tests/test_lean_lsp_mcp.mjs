@@ -98,11 +98,17 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
     });
     assert(listRes && Array.isArray(listRes.result.tools), "tools list is array");
     const toolNames = listRes.result.tools.map(t => t.name);
-    assert.strictEqual(toolNames.length, 27, "Exposes 27 canonical tools including autoslim, the three graph engines, and lean_superopt_replay");
+    assert.strictEqual(toolNames.length, 28, "Exposes 28 canonical tools including autoslim, the three graph engines, lean_superopt_replay, and lean_file_outline");
 
     const expectedTools = [
         "lean_goal", "lean_search", "lean_blueprint", "lean_metrics", "lean_ffi", "lean_exec", "lean_resync",
-        "lean_lookup_symbol", "lean_module_hierarchy", "lean_axiom_closure", "lean_navigate", "lean_diagnostics",
+        "lean_lookup_symbol", "lean_module_hierarchy", "lean_axiom_closure", "lean_navigate", "lean_file_outline", "lean_diagnostics",
+    assert.strictEqual(toolNames.length, 32, "Exposes 32 canonical tools including interactive Lean tooling");
+
+    const expectedTools = [
+        "lean_goal", "lean_search", "lean_blueprint", "lean_metrics", "lean_ffi", "lean_exec", "lean_resync",
+        "lean_lookup_symbol", "lean_module_hierarchy", "lean_axiom_closure", "lean_navigate", "lean_file_outline",
+        "lean_code_actions", "lean_get_widgets", "lean_get_widget_source", "lean_hammer_premise", "lean_diagnostics",
         "lean_server_status", "lean_decl_references", "lean_counterexample_search",
         "lean_multi_attempt", "lean_repair_proof", "lean_minimal_hypotheses",
         "lean_profile_proof", "lean_skill_dispatch", "lean_theorem_preflight", "lean_autoslim", "lean_tree_shake",
@@ -351,47 +357,23 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
     assert(resolved !== null, "Resolved package for pkg-a file");
     assert.strictEqual(resolved.name, "pkg-a", "Package name matches pkg-a");
 
-    // Test global build lock detection. NOTE: this path is REAL and
-    // shared with live tooling (the concurrent session's builds use the
-    // same file). Save any existing lock, write ours, and restore theirs
-    // only when our own write is still in place - a concurrent writer
-    // always wins the file, never our restore. If a concurrent writer
-    // replaced the lock between our write and the check, the guard still
-    // detected an active build; assert the tolerant contract then.
-    const testGlobalLock = "/dev/shm/lean_global_workspace.lock";
-    let priorLock = null;
-    try { priorLock = fs.readFileSync(testGlobalLock, "utf-8"); } catch {}
-    const lockInfo = {
-        pid: process.pid,
-        packageName: "pkg-a",
-        acquiredAt: Date.now(),
-        ttlMs: 60000,
-    };
-    fs.writeFileSync(testGlobalLock, JSON.stringify(lockInfo));
-
-    const status = LakeBuildGuard.checkLock(testWs);
-    assert.strictEqual(status.isLocked, true, "Global workspace lock detected");
-    let oursStill = true;
+    const lockName = "lean_global_workspace.lock";
+    const tempLock = path.join(os.tmpdir(), lockName);
+    const lockPaths = LakeBuildGuard.getGlobalWorkspaceLockPaths();
+    const expected = process.platform === "linux"
+        ? ["/dev/shm/lean_global_workspace.lock", tempLock]
+        : [tempLock];
+    assert.deepStrictEqual(lockPaths, expected);
+    const testGlobalLock = path.join(testWs, lockName);
     try {
-        oursStill = JSON.parse(fs.readFileSync(testGlobalLock, "utf-8")).pid === process.pid;
-    } catch { oursStill = false; }
-    if (oursStill) {
+        fs.writeFileSync(testGlobalLock, JSON.stringify({ pid: process.pid, packageName: "pkg-a" }));
+        const status = LakeBuildGuard.checkLock(testWs, [testGlobalLock]);
+        assert.strictEqual(status.isLocked, true, "Global workspace lock detected");
         assert.strictEqual(status.source, "global_workspace_lock", "Source is global_workspace_lock");
         assert(status.detail && status.detail.includes("pkg-a"), "Detail mentions active package");
-    } else {
-        // a concurrent writer won the shared path mid-test; the guard's
-        // detection still fired on a live source
-        assert(["global_workspace_lock", "process_table"].includes(status.source),
-            "Concurrent lock race: an active build is still detected");
+    } finally {
+        fs.rmSync(testWs, { recursive: true, force: true });
     }
-
-    if (oursStill) {
-        try {
-            if (priorLock !== null) fs.writeFileSync(testGlobalLock, priorLock);
-            else fs.unlinkSync(testGlobalLock);
-        } catch {}
-    }
-    fs.rmSync(testWs, { recursive: true, force: true });
     console.log("  - MultiPackageWorkspaceCoordinator: PASS (packages=" + count + ")");
 }
 
@@ -445,8 +427,9 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
         if (prevEnv === undefined) delete process.env.KUZU_DB_PATH;
         else process.env.KUZU_DB_PATH = prevEnv;
     }
-    const kgOpt = new KuzuKnowledgeGraph({ dbPath: "/tmp/custom-opt-kuzu" });
-    assert.strictEqual(kgOpt.dbPath, "/tmp/custom-opt-kuzu", "options.dbPath configures dbPath");
+    const optionDbPath = path.join(os.tmpdir(), "custom-opt-kuzu");
+    const kgOpt = new KuzuKnowledgeGraph({ dbPath: optionDbPath });
+    assert.strictEqual(kgOpt.dbPath, optionDbPath, "options.dbPath configures dbPath");
     console.log("  - KuzuKnowledgeGraph (parameterized & env-configured dbPath): PASS");
 }
 
@@ -590,12 +573,15 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
         fs.utimesSync(distIndex, future, future);
     }
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bin-entry-"));
+    let child;
+    let closed;
     try {
-        const child = spawnChild(process.execPath, [binPath], {
+        child = spawnChild(process.execPath, [binPath], {
             cwd: tmp,
             env: { ...process.env, LEAN_SHM_PATH: path.join(tmp, "bin.shm"), NODE_NO_WARNINGS: "1" },
             stdio: ["pipe", "pipe", "pipe"]
         });
+        closed = new Promise((resolve) => child.once("close", resolve));
         const reply = await new Promise((resolve, reject) => {
             const t = setTimeout(() => reject(new Error("bin/lean-lsp-mcp.js timed out on initialize")), 5000);
             let outBuf = "";
@@ -612,13 +598,23 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
                 clearTimeout(t);
                 reject(new Error(`bin/lean-lsp-mcp.js exited early with code ${code}`));
             });
+            child.once("error", (error) => {
+                clearTimeout(t);
+                reject(error);
+            });
             child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n");
         });
-        assert.strictEqual(reply.result.serverInfo.version, "0.7.0", "bin/lean-lsp-mcp.js starts stdio server via dist/index.js");
+        const pkgVersion = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")).version;
+        assert.strictEqual(reply.result.serverInfo.version, pkgVersion, "bin/lean-lsp-mcp.js starts stdio server via dist/index.js");
         child.stdin.end();
         child.kill("SIGTERM");
         console.log("  - bin/lean-lsp-mcp.js stdio entrypoint (fresh dist/index.js): PASS");
     } finally {
+        if (child) {
+            child.stdin.destroy();
+            child.kill("SIGTERM");
+            await closed;
+        }
         fs.rmSync(tmp, { recursive: true, force: true });
     }
 }
