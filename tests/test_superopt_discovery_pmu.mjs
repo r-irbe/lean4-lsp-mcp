@@ -592,6 +592,12 @@ test("runSuperoptCli handles hermetic mock CLI, structured --json-errors, missin
         "    if data.get('fail'):",
         "        sys.stderr.write(json.dumps({'ok': False, 'error_type': 'ValueError', 'error': 'forced test failure'}) + '\\n')",
         "        return 1",
+        "    requested = data.get('report', data)",
+        "    if requested.get('run_id') == 'current':",
+        "        report = {'op': 'benchlab_report', 'source_schema': 'bench-report-v2', 'run_id': 'current', 'mode': 'advisory', 'promotion_eligible': False, 'declared_evidence': requested['evidence'], 'candidates': {}}",
+        "        report.update(data.get('stale_fields', {}))",
+        "        print(json.dumps(report))",
+        "        return 0",
         "    sys.stdout.write(json.dumps({'ok': True, 'cmd': cmd, 'argv': argv, 'echo': data}) + '\\n')",
         "    return 0",
         "if __name__ == '__main__':",
@@ -607,6 +613,38 @@ test("runSuperoptCli handles hermetic mock CLI, structured --json-errors, missin
     assert.equal(okRes.ok, true);
     assert.equal(okRes.cmd, "pmu-calibrate");
     assert.ok(Array.isArray(okRes.argv) && okRes.argv.includes("--json-errors"));
+
+    await assert.rejects(
+      runSuperoptPmuCalibrate({
+        pmuPayload: { schema: "bench-report-v2", evidence: { origin: "benchlab-runner" } },
+        superoptRoot: mockRoot,
+      }),
+      /install a lean-kernel-superopt reader that supports bench-report-v2/,
+    );
+    const currentReport = {
+      schema: "bench-report-v2",
+      run_id: "current",
+      provenance: { mode: "advisory" },
+      evidence: { origin: "benchlab-runner" },
+    };
+    const calibrate = (pmuPayload) => runSuperoptPmuCalibrate({ pmuPayload, superoptRoot: mockRoot });
+    assert.equal((await calibrate(currentReport)).run_id, "current");
+    for (const stale_fields of [{ run_id: "earlier" }, { mode: "live" }]) {
+      await assert.rejects(calibrate({ ...currentReport, stale_fields }),
+        /inconsistent bench-report-v2 result/);
+    }
+    const mixedEnvelope = { schema: "bench-report-v1", report: currentReport };
+    assert.equal((await calibrate(mixedEnvelope)).run_id, "current");
+    for (const stale_fields of [
+      { run_id: "earlier" },
+      { mode: "live" },
+      { promotion_eligible: true },
+      { candidates: { candidate: { verdict: "PROMOTE" } } },
+      { candidates: { candidate: { slots: { n10: { verdict: "PROMOTE" } } } } },
+    ]) {
+      await assert.rejects(calibrate({ ...mixedEnvelope, stale_fields }),
+        /inconsistent bench-report-v2 result/);
+    }
 
     const portfolioForwardRes = await runSuperoptDiscoverRewrites({
       irBundle: makeIrBundle(),
@@ -663,7 +701,7 @@ test("runSuperoptCli handles hermetic mock CLI, structured --json-errors, missin
   }
 });
 
-test("lean_superopt_replay MCP tool keeps 32 tools, supports discovery.v1 replay, and dispatches actions", async () => {
+test("lean_superopt_replay MCP tool keeps 32 tools, supports discovery.v1 replay, and dispatches actions", async (t) => {
   assert.equal(TOOL_DEFINITIONS.length, 32);
   const toolDef = TOOL_DEFINITIONS.find((t) => t.name === "lean_superopt_replay");
   assert.ok(toolDef);
@@ -942,6 +980,59 @@ test("lean_superopt_replay verifyLean verifies tied_portfolio candidates and rep
 });
 
 const siblingSuperoptRoot = resolveSuperoptRoot();
+
+test("bench-report-v2 preserves advisory evidence through the actual Superopt MCP adapter", {
+  skip: !process.env.LEAN_SUPEROPT_V2_TEST_ROOT,
+}, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-v2-mcp-"));
+  const server = new McpServer(dir);
+  const evidence = {
+    origin: "import",
+    source: { format: "sair-interleaved-pmu-v1", sha256: "a".repeat(64) },
+  };
+  const arm = (net) => ({
+    slots: [{ slot_id: "n10", samples: { net_values: net }, stats: { min: Math.min(...net) } }],
+  });
+  const report = {
+    schema: "bench-report-v2",
+    run_id: "example-sair-v2",
+    provenance: { mode: "advisory" },
+    evidence,
+    execution_policy: { paired_differential: true, aa_control_arm: "baseline_aa" },
+    arms: {
+      baseline: arm([1000, 1001, 1002]),
+      baseline_aa: arm([1001, 1002, 1003]),
+      candidate: arm([700, 701, 702]),
+    },
+  };
+  const calibrate = (pmuPayload, superoptRoot) => server.executeTool("lean_superopt_replay", {
+    action: "pmu_calibrate", pmuPayload, superoptRoot,
+  });
+  try {
+    for (const payload of [report, { op: "benchlab_report", report }, { schema: "bench-report-v1", report }]) {
+      const result = JSON.parse(await calibrate(payload, process.env.LEAN_SUPEROPT_V2_TEST_ROOT));
+      assert.equal(result.source_schema, "bench-report-v2");
+      assert.equal(result.run_id, report.run_id);
+      assert.equal(result.mode, report.provenance.mode);
+      assert.deepEqual(result.declared_evidence, evidence);
+      assert.equal(result.promotion_eligible, false);
+      assert.equal(result.candidates.candidate.verdict, "INELIGIBLE");
+      assert.equal(result.candidates.candidate.numerical_verdict, "PROMOTE");
+      assert.equal(result.candidates.candidate.slots.n10.verdict, "INELIGIBLE");
+      if (process.env.LEAN_SUPEROPT_V1_TEST_ROOT) {
+        await assert.rejects(calibrate(payload, process.env.LEAN_SUPEROPT_V1_TEST_ROOT),
+          /install a lean-kernel-superopt reader that supports bench-report-v2/);
+      }
+    }
+    await assert.rejects(calibrate({
+      ...report,
+      evidence: { ...evidence, source: { ...evidence.source, sha256: "invalid" } },
+    }, process.env.LEAN_SUPEROPT_V2_TEST_ROOT), /evidence.source.sha256 must be a SHA-256 digest/);
+  } finally {
+    server.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test(
   "live lean-kernel-superopt integration via MCP (validate_ir, pmu_calibrate, trace_select, discover, verifyLean)",
