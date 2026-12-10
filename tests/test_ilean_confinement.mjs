@@ -4,6 +4,8 @@ import { test } from "node:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import cp from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { Lean4IleanIndex } from "../src/index.ts";
 import {
   captureLeanCompilerIdentity,
@@ -64,24 +66,37 @@ test("compiler replacement and manifest edits change the fingerprint; symlinks f
 // ---- item 3: runBoundedLean and resolveSymbol honour the admitted context ----
 import { McpServer, LeanSysrootBridge } from "../src/index.ts";
 
-test("runBoundedLean executes the admitted compiler with admitted LEAN_PATH, never ambient lake", async () => {
+test("runBoundedLean executes the admitted compiler with admitted LEAN_PATH, never ambient lake", async (t) => {
   const root = path.join(base, "bounded-root");
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(path.join(root, "lakefile.toml"), "");
   const prefix = path.join(base, "bounded-prefix", "bin");
   fs.mkdirSync(prefix, { recursive: true });
-  const fake = path.join(prefix, "lean");
-  fs.writeFileSync(fake, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "Lean (version 4.35.0, x86_64)"; exit 0; fi\necho "RAN:$LEAN_PATH"\n', { mode: 0o755 });
+  const fake = path.join(prefix, process.platform === "win32" ? "lean.exe" : "lean");
+  fs.writeFileSync(fake, "compiler identity fixture", { mode: 0o755 });
   const bctx = { compilerPath: fake, targetVersion: "4.35.0", moduleRoots: [fs.realpathSync(admitted)] };
+  const { execFileSync, spawn } = cp;
+  t.mock.method(cp, "execFileSync", (command, args, options) => {
+    if (command === fake && args[0] === "--version") return "Lean (version 4.35.0, fixture)";
+    return execFileSync(command, args, options);
+  });
+  const ran = t.mock.method(cp, "spawn", (command, args, options) => {
+    assert.equal(command, fake);
+    assert.deepEqual(args, [path.join(root, "x.lean")]);
+    return spawn(process.execPath, ["-e", "console.log('RAN:' + process.env.LEAN_PATH)"], options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   const server = new McpServer(root, bctx);
   const run = await server.runBoundedLean(path.join(root, "x.lean"), 5000);
   assert.equal(run.exitCode, 0, run.output);
-  assert.match(run.output, new RegExp("RAN:" + fs.realpathSync(admitted)));
+  assert.equal(run.output.trim(), "RAN:" + fs.realpathSync(admitted));
   // wrong declared version fails closed before any source executes
   const wrong = new McpServer(root, { ...bctx, targetVersion: "4.36.0" });
   const bad = await wrong.runBoundedLean(path.join(root, "x.lean"), 5000);
   assert.equal(bad.exitCode, null);
   assert.match(bad.output, /environment_unavailable/);
+  assert.equal(ran.mock.callCount(), 1);
 });
 
 test("resolveSymbol scans admitted module roots outside the project", () => {
@@ -176,7 +191,7 @@ test("default file cap covers the largest known Lean trees (Mathlib+deps+toolcha
   try { assert.equal(Lean4IleanIndex.maxIleanFiles(), 65536); } finally { delete process.env.LEAN_ILEAN_MAX_FILES; }
 });
 
-test("captureLeanCompilerIdentity throws ENOENT on missing path and chmod invalidates ctimeNs", () => {
+test("captureLeanCompilerIdentity rejects a missing file and detects permission changes", () => {
   assert.throws(
     () => captureLeanCompilerIdentity(path.join(base, "nonexistent", "lean")),
     { code: "ENOENT" },
@@ -185,6 +200,17 @@ test("captureLeanCompilerIdentity throws ENOENT on missing path and chmod invali
   fs.writeFileSync(chmodTarget, "fixture", { mode: 0o755 });
   const beforeId = captureLeanCompilerIdentity(chmodTarget);
   assert.equal(isLeanCompilerIdentityCurrent(chmodTarget, beforeId), true);
+  if (process.platform === "win32") {
+    // Windows chmod exposes the writable attribute but leaves ctime unchanged.
+    try {
+      fs.chmodSync(chmodTarget, 0o444);
+      assert.notEqual(captureLeanCompilerIdentity(chmodTarget).mode, beforeId.mode);
+      assert.equal(isLeanCompilerIdentityCurrent(chmodTarget, beforeId), false);
+    } finally {
+      fs.chmodSync(chmodTarget, 0o644);
+    }
+    return;
+  }
   // Some filesystems expose ctime at coarse granularity. Alternate modes until
   // the change is observable instead of assuming write+chmod crosses a tick.
   const initialCtime = fs.statSync(chmodTarget, { bigint: true }).ctimeNs;

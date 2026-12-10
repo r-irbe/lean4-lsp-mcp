@@ -5,6 +5,16 @@ All notable changes to `lean4-lsp-mcp` are documented in this file.
 ## [Unreleased]
 
 ### Added
+## [0.9.0] - 2026-12-09
+
+### Added
+- **Interactive Lean tooling**: Added `lean_code_actions` (resolved
+  quick-fix / "Try This" text edits, never auto-applied),
+  `lean_get_widgets` and `lean_get_widget_source` (Lean RPC widget
+  introspection), and `lean_hammer_premise` (goal-to-premise retrieval
+  through `LEAN_HAMMER_URL`). The Hammer tool sends goal text to the
+  configured server and is marked as a network capability.
+
 - **Lean file outline (`lean_file_outline`)**: Added a read-only file
   outline tool that reports imports and declaration ranges, kinds, and
   type signatures. It uses live LSP `documentSymbol` ranges when
