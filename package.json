@@ -223,6 +223,13 @@
         "network": false
       },
       {
+        "name": "lean_file_outline",
+        "description": "Imports and declaration outline with source ranges and type signatures, using live LSP symbols or a deterministic source fallback",
+        "access": "read",
+        "scope": "workspace",
+        "network": false
+      },
+      {
         "name": "lean_code_actions",
         "description": "Read-only LSP quick fixes and resolved 'Try This' text edits; never applies edits",
         "access": "read",

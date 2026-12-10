@@ -4,6 +4,7 @@ All notable changes to `lean4-lsp-mcp` are documented in this file.
 
 ## [Unreleased]
 
+### Added
 ## [0.9.0] - 2026-12-09
 
 ### Added
