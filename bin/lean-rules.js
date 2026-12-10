@@ -433,24 +433,27 @@ function main() {
   } catch (err) {
     if (err instanceof CliUsageError) {
       console.error(err.message);
-      process.exit(2);
+      process.exitCode = 2;
+      return;
     }
     throw err;
   }
   if (opts.help) {
     console.log(USAGE_LINE);
-    process.exit(0);
+    return;
   }
   const rulesDirs = opts.rulesDirs.length > 0 ? opts.rulesDirs : [DEFAULT_RULES_DIR];
   for (const rulesDir of rulesDirs) if (!fs.existsSync(rulesDir)) {
     console.error(`rules directory not found: ${rulesDir}`);
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   const targets = opts.targets.length > 0 ? opts.targets : ["."];
   for (const t of targets) {
     if (!fs.existsSync(t)) {
       console.error(`target not found: ${t}`);
-      process.exit(2);
+      process.exitCode = 2;
+      return;
     }
   }
   const { profile, findings, warnings, compileWarnRules, ruleCount, fileCount } = runScan({
@@ -470,7 +473,9 @@ function main() {
     for (const w of warnings) console.error(`  warning: ${w.rule}: ${w.reason}`);
     for (const r of compileWarnRules) console.error(`  RULE_COMPILE_WARNING: ${r} (pattern not JS-compatible)`);
   }
-  process.exit(findings.length > 0 ? 1 : 0);
+  // exitCode, not process.exit(): exiting immediately drops whatever stdout
+  // has not yet drained into a pipe, truncating large --json reports.
+  process.exitCode = findings.length > 0 ? 1 : 0;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
