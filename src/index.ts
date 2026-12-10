@@ -500,7 +500,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
         },
         pmuPayload: {
           type: "object",
-          description: "PMU calibration payload for action='pmu_calibrate' (op: twinlit_delta | min_of_n_interleaved | check_negative_control | pareto_workload_frontier | evaluate_pareto_workload | classify_promotion | calibrate | guarded_shortlist)",
+          description: "PMU calibration operation (including guarded_shortlist) or bench-report-v1/v2 for action='pmu_calibrate'. V2 requires a compatible Superopt reader and returns declared evidence with promotion disabled.",
         },
         tracePayload: {
           oneOf: [{ type: "object" }, { type: "array" }],

@@ -200,6 +200,17 @@ test("captureLeanCompilerIdentity rejects a missing file and detects permission 
   fs.writeFileSync(chmodTarget, "fixture", { mode: 0o755 });
   const beforeId = captureLeanCompilerIdentity(chmodTarget);
   assert.equal(isLeanCompilerIdentityCurrent(chmodTarget, beforeId), true);
+  if (process.platform === "win32") {
+    // Windows chmod exposes the writable attribute but leaves ctime unchanged.
+    try {
+      fs.chmodSync(chmodTarget, 0o444);
+      assert.notEqual(captureLeanCompilerIdentity(chmodTarget).mode, beforeId.mode);
+      assert.equal(isLeanCompilerIdentityCurrent(chmodTarget, beforeId), false);
+    } finally {
+      fs.chmodSync(chmodTarget, 0o644);
+    }
+    return;
+  }
   // Some filesystems expose ctime at coarse granularity. Alternate modes until
   // the change is observable instead of assuming write+chmod crosses a tick.
   const initialCtime = fs.statSync(chmodTarget, { bigint: true }).ctimeNs;
