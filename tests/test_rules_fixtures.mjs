@@ -479,3 +479,27 @@ test("rule-lean-naming-hygiene fires on hidden Unicode, non-leading BOM, homogly
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("--json output survives a slow pipe reader (no truncation at the 64 KiB pipe buffer)", { skip: process.platform === "win32" }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lean-rules-flush-"));
+  try {
+    for (let i = 0; i < 400; i++) {
+      fs.writeFileSync(path.join(tmp, `F${i}.lean`), `theorem t${i} : ${i} = ${i} := by\n  sorry\n`, "utf-8");
+    }
+    // The reader starts draining only after the engine has finished; an
+    // immediate process.exit() there drops everything past one pipe buffer.
+    const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+    const res = spawnSync(
+      "/bin/sh",
+      ["-c", `${q(process.execPath)} ${q(cliPath)} ${q(tmp)} --json --profile=default 2>/dev/null | (sleep 0.5; cat)`],
+      { encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.stdout.length > 65_536, `fixture must exceed one pipe buffer, got ${res.stdout.length} B`);
+    const report = JSON.parse(res.stdout);
+    assert.equal(report.fileCount, 400);
+    assert.equal(report.findings.filter((f) => f.ruleId === "rule-lean-no-sorry-cheat").length, 400);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

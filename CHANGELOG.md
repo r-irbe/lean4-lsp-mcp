@@ -4,6 +4,12 @@ All notable changes to `lean4-lsp-mcp` are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **`lean-rules --json` no longer truncates large reports on a pipe**: the CLI set its exit
+  status with `process.exit()` right after writing, which dropped everything stdout had not
+  yet drained into the pipe. A reader that drains after the scan (subprocess wrappers, CI
+  capture) received exactly 65,536 bytes of invalid JSON. It now sets `process.exitCode`, so
+  stdout flushes before exit; exit codes are unchanged.
 ### Added
 - **Lean rule catalog (`rules/rule-catalog.v1.json`)**: Machine-readable index of the
   24-rule `lean-rules` corpus (family, canonical concept, default severity, confidence,
