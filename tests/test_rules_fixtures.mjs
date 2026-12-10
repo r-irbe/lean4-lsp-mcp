@@ -19,6 +19,22 @@ const violation = path.join(here, "fixtures", "rules", "violation.leanfix");
 const clean = path.join(here, "fixtures", "rules", "clean.leanfix");
 const ruleTestsDir = path.join(here, "fixtures", "rules", "rule-tests");
 
+test("npm-style symlink launchers run the CLI entry point", { skip: process.platform === "win32" }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lean-cli-links-"));
+  try {
+    for (const name of ["lean-rules", "lean-autoslim", "lean-tree-shake"]) {
+      const link = path.join(tmp, name);
+      fs.symlinkSync(path.join(here, "..", "bin", name + ".js"), link);
+      const result = spawnSync(process.execPath, [link, "--help"], { encoding: "utf-8", timeout: 10000 });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout + result.stderr, new RegExp("usage: " + name, "i"));
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("consolidated 16-rule core corpus and 24-rule full corpus load with zero compile warnings", () => {
   const coreRes = runScan({ rulesDir, targets: [clean], minSeverity: "info", profile: "core" });
   assert.equal(coreRes.ruleCount, 16, `expected 16 core rules, got ${coreRes.ruleCount}`);
@@ -111,6 +127,32 @@ test("all 7 O6 rule-test YAML suites pass valid and invalid cases (plus 500+ lin
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("proof length stops at the next command and ignores trailing prose", () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "lean-proof-span-"));
+  try {
+    const target = path.join(work, "bounded.lean");
+    const short = "theorem short : True := by\n  trivial\n";
+    const next = "def unrelated :=\n" + "  -- unrelated\n".repeat(505) + "  true\n";
+    const findings = (source) => {
+      fs.writeFileSync(target, source);
+      return runScan({ rulesDir, targets: [target] }).findings
+        .filter((finding) => finding.ruleId === "rule-lean-proof-length")
+        .map((finding) => finding.line);
+    };
+    assert.deepEqual(findings(short + "\n".repeat(502) + next), []);
+    assert.deepEqual(findings(short + "/-\n" + "  proof prose\n".repeat(505) + "-/\n" + next), []);
+    const first = "section\n  theorem first : True := by\n" + "    skip\n".repeat(499) + "    trivial\n";
+    const second = "  @[simp] theorem second : True :=\n    by\n";
+    const body = "      skip\n".repeat(500);
+    assert.deepEqual(findings(first + second + "      trivial\nend\n"), []);
+    assert.deepEqual(findings(first + second + body + "      trivial\nend\n"), [503]);
+    const nested = "theorem header (h : True := by\n" + "  skip\n".repeat(505) + "  trivial) : True := by\n  exact h\n";
+    assert.deepEqual(findings(nested), []);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
   }
 });
 
