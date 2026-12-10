@@ -1354,7 +1354,9 @@ test("package.json files allowlist ships runtime assets and excludes src, tests,
   assert.ok(Array.isArray(pkg.files), "package.json must define an explicit files allowlist");
   assert.equal(pkg.scripts?.prepack, "npm run build");
 
-  const npmCli = process.env.npm_execpath;
+  const npmCli = process.env.npm_execpath || (process.platform === "win32"
+    ? path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")
+    : undefined);
   const packArgs = ["pack", "--dry-run", "--ignore-scripts", "--json"];
   const packOut = execFileSync(npmCli ? process.execPath : "npm", npmCli ? [npmCli, ...packArgs] : packArgs, {
     cwd: path.resolve(import.meta.dirname, ".."),
