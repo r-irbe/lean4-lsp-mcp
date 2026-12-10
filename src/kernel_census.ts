@@ -63,7 +63,8 @@ function invoke(adapter: string, project: string, receipt: string, prefix: strin
     const argv=[script,'--project-root',project,'--prefix',prefix,'--receipt',receipt,'--mode',mode,...(rehashImports?['--rehash-imports']:[])];
     if(jobs){argv.push('--timeout-ms',String(timeoutMs));if(jobId)argv.push('--job-id',jobId);}
     const controllerTimeout=kernelControllerTimeout(mode,timeoutMs);
-    const child=spawn('python3',argv,{cwd:project,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']});
+    const python=process.env.PYTHON_BIN?.trim() || (process.platform==='win32'?'python':'python3');
+    const child=spawn(python,argv,{cwd:project,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']});
     let stdout='';let stderr='';let failure='';let done=false;
     let killTimer: ReturnType<typeof setTimeout>|undefined;
     const kill=(signal: NodeJS.Signals)=>{try {if(process.platform!=='win32' && child.pid)process.kill(-child.pid,signal);else if(child.pid)spawnSync('taskkill',['/PID',String(child.pid),'/T','/F'],{stdio:'ignore'});}catch {child.kill(signal);}};
