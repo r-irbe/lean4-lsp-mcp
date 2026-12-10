@@ -200,10 +200,17 @@ test("captureLeanCompilerIdentity rejects a missing file and detects permission 
   fs.writeFileSync(chmodTarget, "fixture", { mode: 0o755 });
   const beforeId = captureLeanCompilerIdentity(chmodTarget);
   assert.equal(isLeanCompilerIdentityCurrent(chmodTarget, beforeId), true);
-  try {
-    fs.chmodSync(chmodTarget, 0o555);
-    assert.equal(isLeanCompilerIdentityCurrent(chmodTarget, beforeId), false);
-  } finally {
-    fs.chmodSync(chmodTarget, 0o755);
+  // Some filesystems expose ctime at coarse granularity. Alternate modes until
+  // the change is observable instead of assuming write+chmod crosses a tick.
+  const initialCtime = fs.statSync(chmodTarget, { bigint: true }).ctimeNs;
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + 2_000;
+  let mode = 0o750;
+  while (fs.statSync(chmodTarget, { bigint: true }).ctimeNs === initialCtime && Date.now() < deadline) {
+    fs.chmodSync(chmodTarget, mode);
+    mode = mode === 0o750 ? 0o751 : 0o750;
+    Atomics.wait(sleeper, 0, 0, 10);
   }
+  assert.notEqual(fs.statSync(chmodTarget, { bigint: true }).ctimeNs, initialCtime);
+  assert.equal(isLeanCompilerIdentityCurrent(chmodTarget, beforeId), false);
 });

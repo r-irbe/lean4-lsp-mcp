@@ -98,11 +98,12 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
     });
     assert(listRes && Array.isArray(listRes.result.tools), "tools list is array");
     const toolNames = listRes.result.tools.map(t => t.name);
-    assert.strictEqual(toolNames.length, 27, "Exposes 27 canonical tools including autoslim, the three graph engines, and lean_superopt_replay");
+    assert.strictEqual(toolNames.length, 32, "Exposes 32 canonical tools including interactive Lean tooling");
 
     const expectedTools = [
         "lean_goal", "lean_search", "lean_blueprint", "lean_metrics", "lean_ffi", "lean_exec", "lean_resync",
-        "lean_lookup_symbol", "lean_module_hierarchy", "lean_axiom_closure", "lean_navigate", "lean_diagnostics",
+        "lean_lookup_symbol", "lean_module_hierarchy", "lean_axiom_closure", "lean_navigate", "lean_file_outline",
+        "lean_code_actions", "lean_get_widgets", "lean_get_widget_source", "lean_hammer_premise", "lean_diagnostics",
         "lean_server_status", "lean_decl_references", "lean_counterexample_search",
         "lean_multi_attempt", "lean_repair_proof", "lean_minimal_hypotheses",
         "lean_profile_proof", "lean_skill_dispatch", "lean_theorem_preflight", "lean_autoslim", "lean_tree_shake",
@@ -598,7 +599,10 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
             });
             child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n");
         });
-        assert.strictEqual(reply.result.serverInfo.version, "0.7.0", "bin/lean-lsp-mcp.js starts stdio server via dist/index.js");
+        const pkgVersion = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")).version;
+        assert.strictEqual(reply.result.serverInfo.version, pkgVersion, "bin/lean-lsp-mcp.js starts stdio server via dist/index.js");
+        child.stdin.end();
+        child.kill("SIGTERM");
         console.log("  - bin/lean-lsp-mcp.js stdio entrypoint (fresh dist/index.js): PASS");
     } finally {
         if (child) {
