@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 // ============================================================================
 
 export interface KernelAxiomVerificationResult {
+  checked: boolean;
   passed: boolean;
   axioms: string[];
   forbidden: string[];
@@ -30,21 +31,21 @@ export function verifyKernelAxioms(
   rawOutput: string,
   permittedAxioms: string[] = DEFAULT_PERMITTED_AXIOMS
 ): KernelAxiomVerificationResult {
-  const permittedSet = new Set(permittedAxioms);
-  let axioms: string[] = [];
-  if (/does not depend on any axioms/i.test(rawOutput)) {
-    axioms = [];
-  } else {
-    const match = rawOutput.match(/depends on axioms:\s*\[(.*?)\]/);
-    if (match) {
-      axioms = match[1].split(",").map((s) => s.trim()).filter(Boolean);
-    } else {
-      const bracketMatch = rawOutput.match(/\[(.*?)\]/);
-      if (bracketMatch) {
-        axioms = bracketMatch[1].split(",").map((s) => s.trim()).filter(Boolean);
-      }
-    }
+  const results = [...rawOutput.matchAll(
+    /^'([^\r\n]+?)'[ \t]+(?:depends on axioms:[ \t]*\[([^\[\]]*)\]|does not depend on any axioms)[ \t]*\r?$/gm
+  )].filter((match) => match[1] === symbol);
+  if (results.length !== 1 || /^(?:[^\r\n]+?:[ \t]*)?error:/im.test(rawOutput)) {
+    return {
+      checked: false,
+      passed: false,
+      axioms: [],
+      forbidden: [],
+      uncertified: [],
+      summary: `[KERNEL AXIOM GATE UNVERIFIED]\nExpected one successful axiom result for '${symbol}'.`,
+    };
   }
+  const permittedSet = new Set(permittedAxioms);
+  const axioms = (results[0][2] ?? "").split(",").map((axiom) => axiom.trim()).filter(Boolean);
 
   const forbidden: string[] = [];
   const uncertified: string[] = [];
@@ -66,7 +67,7 @@ export function verifyKernelAxioms(
       (forbidden.length ? `Prohibited axioms: ${forbidden.join(", ")}\n` : "") +
       (uncertified.length ? `Uncertified axioms: ${uncertified.join(", ")}\n` : "");
 
-  return { passed, axioms, forbidden, uncertified, summary };
+  return { checked: true, passed, axioms, forbidden, uncertified, summary };
 }
 
 // ============================================================================
@@ -559,7 +560,7 @@ export class LeanConeQueryEngine {
         const out = options.runLeanStdin(`#print axioms ${targetSym}\n`);
         const v = verifyKernelAxioms(targetSym, out, permittedAxioms);
         axiomCheck = {
-          status: v.passed ? "PASSED" : "FAILED",
+          status: v.checked ? (v.passed ? "PASSED" : "FAILED") : "SKIPPED",
           permittedAxioms,
           axioms: v.axioms,
           forbidden: v.forbidden,

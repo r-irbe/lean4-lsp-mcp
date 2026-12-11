@@ -15,6 +15,8 @@ import * as os from "node:os";
 import "./test_theorem_preflight.mjs";
 import {
   McpServer,
+  FileWorkerManager,
+  plainGoalText,
   lspRequestTimeoutMs,
   computeGoalShapeHash,
   shiftBaselineKeys,
@@ -68,7 +70,26 @@ console.log("Running SOTA Upgrades Test Suite...");
   const h2 = computeGoalShapeHash("x : Nat   |- x = x");
   assert.strictEqual(h1, h2, "goalShapeHash normalizes whitespace and fences");
   assert.strictEqual(computeGoalShapeHash("No active goals (proof complete)."), "SOLVED");
-  console.log("  - Question 5 (shiftBaselineKeys & computeGoalShapeHash): PASS");
+  assert.strictEqual(computeGoalShapeHash("no goals"), "SOLVED");
+  assert.strictEqual(computeGoalShapeHash("```lean\nno goals\n```"), "SOLVED");
+  assert.strictEqual(computeGoalShapeHash("```\nno goals\n```"), "SOLVED");
+  assert.strictEqual(computeGoalShapeHash(""), "SOLVED");
+  assert.strictEqual(computeGoalShapeHash(null), "UNAVAILABLE");
+  assert.strictEqual(computeGoalShapeHash(undefined), "UNAVAILABLE");
+  const quotedGoalHash = computeGoalShapeHash('|- "no goals" = s');
+  assert.notStrictEqual(quotedGoalHash, "SOLVED", '|- "no goals" = s must not be treated as SOLVED');
+  assert.notStrictEqual(quotedGoalHash, "UNAVAILABLE");
+  assert.match(quotedGoalHash, /^[0-9a-f]{16}$/);
+
+  // plainGoalText normalization
+  assert.strictEqual(plainGoalText(null), null);
+  assert.strictEqual(plainGoalText(undefined), null);
+  assert.strictEqual(plainGoalText({}), null);
+  assert.strictEqual(plainGoalText({ rendered: "|- x = x" }), "|- x = x");
+  assert.strictEqual(plainGoalText({ rendered: "", goals: ["|- a", "|- b"] }), "|- a\n\n|- b");
+  assert.strictEqual(plainGoalText({ goals: [] }), "");
+  assert.strictEqual(plainGoalText({ rendered: "" }), "");
+  console.log("  - Question 5 (shiftBaselineKeys, computeGoalShapeHash & plainGoalText): PASS");
 }
 
 // 3. Question 6: Goedel-Prover-V2 <error> spans + APOLLO comment/string-safe sorrifyFailingLeafLines + Rule G-15
@@ -326,21 +347,41 @@ console.log("Running SOTA Upgrades Test Suite...");
     assert.strictEqual(skill.role, "prover");
     assert.strictEqual(skill.projectRoot, tmpDir);
     assert(skill.allowedTools.includes("lean_multi_attempt"));
+    assert(skill.allowedTools.includes("lean_file_outline"));
+    assert(skill.allowedTools.includes("lean_code_actions"));
+    assert(skill.allowedTools.includes("lean_build"));
     assert(
       skill.instructionsExcerpt.includes("project-domain-deltas.md"),
       "prioritizes and merges `*-domain-deltas.md` in skills-overrides/skills/"
     );
 
-    // Verify 5 canonical roles cover all 23 MCP tools + skill_aliases & packs resolution
-    const aliasedDispatch = JSON.parse(
+    // Verify the five canonical roles' tool coverage, and resolve aliases and pack skills.
+    const toolkit = path.join(tmpDir, "skills");
+    const registry = path.join(toolkit, "agents", "facets", "registry.json");
+    const verificationSkill = path.join(toolkit, "skills", "lean-verification-gate", "SKILL.md");
+    const packSkill = path.join(toolkit, "packs", "applied-strategy", "skills", "math-strategy-studio");
+    const alias = `lean-enforcement-${path.basename(tmpDir)}`;
+    fs.mkdirSync(path.dirname(registry), { recursive: true });
+    fs.mkdirSync(path.dirname(verificationSkill), { recursive: true });
+    fs.mkdirSync(packSkill, { recursive: true });
+    fs.writeFileSync(verificationSkill, "# Lean verification gate\n");
+    fs.writeFileSync(path.join(packSkill, "SKILL.md"), "# Math strategy studio\n");
+    const dispatchAlias = async () => JSON.parse(
       await server.executeTool("lean_skill_dispatch", {
-        skillOrQuery: "lean-enforcement",
+        skillOrQuery: alias,
         role: "auditor",
         projectRoot: tmpDir,
       })
     );
+    const unaliased = await dispatchAlias();
+    assert.strictEqual(unaliased.skill, alias);
+    assert.strictEqual(unaliased.aliasedFrom, undefined);
+
+    fs.writeFileSync(registry, JSON.stringify({ skill_aliases: { [alias]: "lean-verification-gate" } }));
+    const aliasedDispatch = await dispatchAlias();
     assert.strictEqual(aliasedDispatch.skill, "lean-verification-gate", "resolves retired skill alias via registry.json");
-    assert.strictEqual(aliasedDispatch.aliasedFrom, "lean-enforcement");
+    assert.strictEqual(aliasedDispatch.aliasedFrom, alias);
+    assert.strictEqual(aliasedDispatch.sourcePath, verificationSkill);
 
     const packDispatch = JSON.parse(
       await server.executeTool("lean_skill_dispatch", {
@@ -350,7 +391,7 @@ console.log("Running SOTA Upgrades Test Suite...");
       })
     );
     assert.strictEqual(packDispatch.skill, "math-strategy-studio", "resolves opt-in pack skill via packs/*/skills/");
-    assert(packDispatch.sourcePath.includes("packs/applied-strategy/skills/math-strategy-studio/SKILL.md"));
+    assert.ok(packDispatch.sourcePath.endsWith(path.join("packs", "applied-strategy", "skills", "math-strategy-studio", "SKILL.md")));
 
     const allCoveredTools = new Set();
     for (const rName of ["specifier", "prover", "auditor", "editor", "gardener"]) {
@@ -363,7 +404,14 @@ console.log("Running SOTA Upgrades Test Suite...");
       );
       for (const t of rp.allowedTools) allCoveredTools.add(t);
     }
-    assert.strictEqual(allCoveredTools.size, 23, `expected 5 canonical roles to cover all 23 MCP tools, got ${allCoveredTools.size}`);
+    const listedTools = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const advertisedTools = new Set(listedTools.result.tools.map(({ name }) => name));
+    const toolsOutsideCanonicalRoles = new Set([
+      "lean_cone_query", "lean_proof_clones", "lean_kernel_whnf_hotspots", "lean_superopt_replay",
+    ]);
+    assert.deepStrictEqual(allCoveredTools, advertisedTools.difference(toolsOutsideCanonicalRoles));
+    assert.deepStrictEqual(advertisedTools.difference(allCoveredTools), toolsOutsideCanonicalRoles);
+    assert.strictEqual(allCoveredTools.size, 29, `expected 5 canonical roles to cover all 29 MCP tools, got ${allCoveredTools.size}`);
 
     // 6g. lean_theorem_preflight
     const preflight = JSON.parse(
@@ -446,6 +494,93 @@ console.log("Running SOTA Upgrades Test Suite...");
     console.log("  - End-to-End McpServer SOTA Tools (6 tools + hybrid search + multi-prover + Kernel WASM): PASS");
   } finally {
     delete process.env.LEAN_SKIP_LSP_FOR_TEST;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+// 7. Mocked $/lean/plainGoal lean_multi_attempt live LSP branch (null, "no goals", no-op)
+{
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lean-plain-goal-ma-"));
+  fs.writeFileSync(path.join(tmpDir, "lakefile.toml"), 'name = "demo"\n', "utf-8");
+  const leanFile = path.join(tmpDir, "Demo.lean");
+  fs.writeFileSync(
+    leanFile,
+    [
+      "theorem demo (x : Nat) : x = x := by",
+      "  sorry",
+    ].join("\n"),
+    "utf-8"
+  );
+  const manager = new FileWorkerManager(tmpDir);
+  try {
+    const uri = "file://" + leanFile;
+    const session = {
+      leanRoot: tmpDir,
+      child: { exitCode: null, kill() {} },
+      openFiles: new Map([[leanFile, { version: 1, hash: "h1" }]]),
+      diagnostics: new Map([[uri, { version: 1, diags: [], ts: Date.now() }]]),
+      progress: new Map([[uri, { version: 1, pending: 0, ts: Date.now() }]]),
+    };
+    manager["sessions"].set(tmpDir, session);
+    manager["ensureSession"] = async () => session;
+    manager["syncDocument"] = () => uri;
+    manager["sendNotification"] = () => {};
+
+    let responses = [];
+    manager["sendRequest"] = async (_session, method) => {
+      assert.strictEqual(method, "$/lean/plainGoal");
+      return responses.shift() ?? null;
+    };
+
+    // Case 1: null before and null after -> UNAVAILABLE, never SOLVED, never noOp
+    responses = [null, null];
+    const nullCase = JSON.parse(
+      await manager.multiAttempt({ filePath: leanFile, line: 2, snippets: ["skip"], mode: "lsp" })
+    );
+    assert.strictEqual(nullCase.results[0].goalBefore, "");
+    assert.strictEqual(nullCase.results[0].goalAfter, "");
+    assert.strictEqual(nullCase.results[0].goalShapeHashBefore, "UNAVAILABLE");
+    assert.strictEqual(nullCase.results[0].goalShapeHashAfter, "UNAVAILABLE");
+    assert.strictEqual(nullCase.results[0].solved, false);
+    assert.strictEqual(nullCase.results[0].noOp, false);
+
+    // Case 2: active goal -> "no goals" & empty goals array vs same goal vs null after
+    responses = [
+      { rendered: "x : Nat\n|- x = x" },
+      { rendered: "no goals" },
+      { goals: [] },
+      { rendered: "x : Nat\n|- x = x" },
+      null,
+    ];
+    const mixedCase = JSON.parse(
+      await manager.multiAttempt({
+        filePath: leanFile,
+        line: 2,
+        snippets: ["rfl", "exact rfl", "skip", "broken_rpc"],
+        mode: "lsp",
+      })
+    );
+    assert.strictEqual(mixedCase.results[0].solved, true);
+    assert.strictEqual(mixedCase.results[0].goalShapeHashAfter, "SOLVED");
+    assert.strictEqual(mixedCase.results[0].goalAfter, "no goals");
+    assert.strictEqual(mixedCase.results[0].noOp, false);
+
+    assert.strictEqual(mixedCase.results[1].solved, true);
+    assert.strictEqual(mixedCase.results[1].goalShapeHashAfter, "SOLVED");
+    assert.strictEqual(mixedCase.results[1].goalAfter, "no goals");
+    assert.strictEqual(mixedCase.results[1].noOp, false);
+
+    assert.strictEqual(mixedCase.results[2].solved, false);
+    assert.strictEqual(mixedCase.results[2].noOp, true);
+
+    assert.strictEqual(mixedCase.results[3].solved, false);
+    assert.strictEqual(mixedCase.results[3].goalShapeHashAfter, "UNAVAILABLE");
+    assert.strictEqual(mixedCase.results[3].goalAfter, "");
+    assert.strictEqual(mixedCase.results[3].noOp, false);
+
+    console.log("  - Mocked $/lean/plainGoal lean_multi_attempt (UNAVAILABLE/SOLVED/noOp): PASS");
+  } finally {
+    manager.dispose();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }

@@ -13,6 +13,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { LeanAbstractInterpreter } from "./abstract_interpreter.ts";
 import { auditLeanProofFidelity } from "./proof_fidelity_audit.ts";
 
@@ -35,13 +36,16 @@ export function lspRequestTimeoutMs(): number {
  * Normalizes a tactic goal string by stripping line-specific variable numbering, fenced wrappers,
  * and redundant whitespace, then computing a short SHA-256 shape hash (`Petanque` no-op detection).
  */
-export function computeGoalShapeHash(goalText: string): string {
-  const cleaned = (goalText || "")
+export function computeGoalShapeHash(goalText: string | null | undefined): string {
+  if (goalText === null || goalText === undefined) {
+    return "UNAVAILABLE";
+  }
+  const cleaned = goalText
     .replace(/^```[a-zA-Z0-9_-]*\s*/gm, "")
     .replace(/\s*```$/gm, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!cleaned || cleaned.startsWith("No active goals")) {
+  if (!cleaned || cleaned === "no goals" || cleaned.startsWith("No active goals")) {
     return "SOLVED";
   }
   return createHash("sha256").update(cleaned).digest("hex").slice(0, 16);
@@ -926,6 +930,12 @@ export const ROLE_MCP_PROFILES: Record<
       "lean_module_hierarchy",
       "lean_tree_shake",
       "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
       "lean_diagnostics",
       "lean_counterexample_search",
       "lean_blueprint",
@@ -948,6 +958,12 @@ export const ROLE_MCP_PROFILES: Record<
       "lean_lookup_symbol",
       "lean_decl_references",
       "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
       "lean_search",
       "lean_ffi",
       "lean_exec",
@@ -972,6 +988,12 @@ export const ROLE_MCP_PROFILES: Record<
       "lean_decl_references",
       "lean_module_hierarchy",
       "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
       "lean_ffi",
       "lean_search",
     ],
@@ -989,6 +1011,12 @@ export const ROLE_MCP_PROFILES: Record<
       "lean_lookup_symbol",
       "lean_decl_references",
       "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
       "lean_search",
       "lean_blueprint",
       "lean_metrics",
@@ -1005,6 +1033,12 @@ export const ROLE_MCP_PROFILES: Record<
       "lean_module_hierarchy",
       "lean_tree_shake",
       "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
       "lean_blueprint",
       "lean_metrics",
       "lean_axiom_closure",
@@ -1022,6 +1056,12 @@ export const ROLE_MCP_PROFILES: Record<
       "lean_module_hierarchy",
       "lean_tree_shake",
       "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
       "lean_blueprint",
       "lean_metrics",
       "lean_axiom_closure",
@@ -1039,6 +1079,12 @@ export const ROLE_MCP_PROFILES: Record<
       "lean_module_hierarchy",
       "lean_tree_shake",
       "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
       "lean_diagnostics",
       "lean_counterexample_search",
       "lean_blueprint",
@@ -1069,7 +1115,7 @@ export function dispatchLeanSkill(
     throw new Error("Missing required argument: 'skillOrQuery'");
   }
 
-  const skillsRepoDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../..");
+  const skillsRepoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
   const candidateToolkitRoots = [
     skillsRepoDir,
     path.join(projectRoot, "skills"),
@@ -1625,13 +1671,23 @@ export function buildTheoremPreflightStatic(
 ): string {
   const content = fs.existsSync(absFilePath) ? fs.readFileSync(absFilePath, "utf-8") : "";
   const interp = new LeanAbstractInterpreter();
-  const fidelityReport = auditLeanProofFidelity(content);
-  const declaration = findPreflightTheorem(content, theoremName);
-  const thmDiags = "line" in declaration ? fidelityReport.diagnostics.filter(
-    (d) => d.line >= declaration.line && d.line <= declaration.endLine
-  ) : [];
-  const altProof = declaration.status === "available"
-    ? interp.analyzeAltProof(declaration.goal, declaration.proof) : null;
+  const fidelityReport = auditLeanProofFidelity(content, {
+    projectRoot: fs.existsSync(absFilePath) ? path.dirname(absFilePath) : projectRoot,
+  });
+  const thmDiags = fidelityReport.diagnostics.filter(
+    (d) => !theoremName || d.theoremName === theoremName || d.theoremName.endsWith(`.${theoremName}`)
+  );
+
+  // Extract declaration slice for altproof
+  const lines = content.split(/\r?\n/);
+  let declSlice = content.slice(0, 800);
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes(theoremName)) {
+      declSlice = lines.slice(i, Math.min(lines.length, i + 25)).join("\n");
+      break;
+    }
+  }
+  const altProof = interp.analyzeAltProof(declSlice, declSlice);
   const corpusDocs: Array<{ filePath: string; content: string }> = [
     { filePath: path.relative(projectRoot, absFilePath), content },
   ];

@@ -108,17 +108,35 @@ export function parseArgs(argv) {
   return opts;
 }
 
-function toJsRegex(pattern) {
+export function toJsRegex(pattern) {
   // Multiline is the DEFAULT (the host scanner applies line-anchored
   // semantics to every rule; some corpus patterns rely on it without
-  // carrying an inline (?m)). Inline flags are stripped and folded into
-  // the JS flag set.
-  let flags = "gm";
-  let p = pattern;
-  if (p.includes("(?m)")) p = p.replaceAll("(?m)", "");
-  if (p.includes("(?i)")) { flags += "i"; p = p.replaceAll("(?i)", ""); }
-  if (p.includes("(?s)")) { flags += "s"; p = p.replaceAll("(?s)", ""); }
-  return new RegExp(p, flags);
+  // carrying an inline (?m)). Hoist only leading (?[ims]+) prefixes into
+  // the JS flag set; remaining inline/scoped modifiers (e.g. mid-pattern (?i),
+  // (?-i), ES2025 (?i:...)) fail closed (null) for Node 22 compatibility.
+  const flagSet = new Set(["g", "m"]);
+  let p = String(pattern);
+  let m;
+  while ((m = /^\(\?([ims]+)\)/.exec(p)) !== null) {
+    for (const ch of m[1]) flagSet.add(ch);
+    p = p.slice(m[0].length);
+  }
+  let inClass = false;
+  for (let i = 0; i < p.length; i++) {
+    const ch = p[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === "[" && !inClass) { inClass = true; continue; }
+    if (ch === "]" && inClass) { inClass = false; continue; }
+    if (!inClass && ch === "(" && p[i + 1] === "?") {
+      const nxt = p[i + 2];
+      if (nxt !== ":" && nxt !== "=" && nxt !== "!" && nxt !== "<") return null;
+    }
+  }
+  try {
+    return new RegExp(p, [...flagSet].join(""));
+  } catch {
+    return null;
+  }
 }
 
 // Lean-aware mask: replace comments and string literals with spaces while
@@ -155,7 +173,7 @@ export function maskLeanNonCode(text) {
     if (ch === '"') {
       blank(i); i++;
       while (i < n) {
-        if (text[i] === "\\") { blank(i); blank(i + 1); i += 2; continue; }
+        if (text[i] === "\\") { blank(i); if (i + 1 < n) blank(i + 1); i += 2; continue; }
         if (text[i] === '"') { blank(i); i++; break; }
         if (text[i] === "\n") { i++; break; } // unterminated: do not swallow the file
         blank(i); i++;
@@ -165,6 +183,43 @@ export function maskLeanNonCode(text) {
     i++;
   }
   return out.join("");
+}
+
+// Inspect ordinary theorem and lemma tactic bodies using the masked source.
+// A dedented command ends the span. Unsupported headers, including a
+// type-level let with its own assignment, are left to Lean's parser.
+function theoremProofs(code) {
+  const lines = code.split("\n");
+  const proofs = [];
+  const header = /^([ \t]*)(?:@\[[^\n]*\][ \t]*)*(?:(?:private|protected|public|noncomputable|scoped)[ \t]+)*(?:theorem|lemma)[ \t]+/;
+  for (let line = 0; line < lines.length; line++) {
+    const match = header.exec(lines[line]);
+    if (!match) continue;
+    const indent = match[1].length;
+    let end = line + 1;
+    while (end < lines.length && (!lines[end].trim()
+      || lines[end].length - lines[end].trimStart().length > indent)) end++;
+    const declaration = lines.slice(line, end).join("\n");
+    let nesting = 0;
+    for (let pos = match[0].length; pos < declaration.length; pos++) {
+      const ch = declaration[pos];
+      if ("([{\u27e8".includes(ch)) nesting++;
+      if (")]}\u27e9".includes(ch)) nesting--;
+      if (nesting !== 0 || ch !== ":" || declaration[pos + 1] !== "=") continue;
+      const signature = declaration.slice(0, pos);
+      const body = /^\s*by\b([\s\S]*)/.exec(declaration.slice(pos + 2));
+      if (body && !/\blet\b/.test(signature)) {
+        const tactics = body[1].split("\n");
+        const where = tactics.findIndex((row) => /^[ \t]*where[ \t]*\r?$/.test(row));
+        const codeLines = (where < 0 ? tactics : tactics.slice(0, where))
+          .map((row) => row.trim()).filter(Boolean).join("\n");
+        proofs.push({ text: codeLines, line: line + 1 });
+      }
+      break;
+    }
+    line = end - 1;
+  }
+  return proofs;
 }
 
 // Evaluate a rule node against the content. Returns the matching pattern
@@ -352,12 +407,22 @@ export function runScan({
         if ((SEVERITY_ORDER[f.severity] ?? 2) >= floor) findings.push({ file, ...f });
       }
     }
+    let proofSpans;
     for (const rule of rules) {
       if (!fileMatchesRulePaths(file, rule)) continue;
       const haystack = rule.scope === "any" ? content : codeContent;
+      let firstLine = 1;
       let matched = null;
       try {
-        matched = evalNode(rule.rule, haystack, compiled);
+        if (rule.scope === "theorem-proof") {
+          proofSpans ??= theoremProofs(codeContent);
+          const proof = proofSpans.find((span) => evalNode(rule.rule, span.text, compiled));
+          if (!proof) continue;
+          matched = true;
+          firstLine = proof.line;
+        } else {
+          matched = evalNode(rule.rule, haystack, compiled);
+        }
       } catch (e) {
         warnings.push({ rule: rule.id, reason: `eval: ${e.message}` });
         continue;
@@ -366,7 +431,7 @@ export function runScan({
       const floor = SEVERITY_ORDER[minSeverity] ?? 2;
       if ((SEVERITY_ORDER[rule.severity] ?? 2) < floor) continue;
       // First match position -> line number.
-      let line = 1;
+      let line = firstLine;
       const firstPattern = Array.isArray(matched) ? matched[0] : null;
       const re = typeof firstPattern === "string" ? compiled(firstPattern) : null;
       if (re) {
@@ -384,19 +449,17 @@ export function runScan({
     }
   }
   for (const r of rules) {
-    if (JSON.stringify(r.rule).includes("regex") && !evalNode(r.rule, "", () => false)) {
-      // compile check: any regex that fails toJsRegex lands here lazily;
-      // report rules whose every regex failed to compile
-      const patterns = [];
-      const collect = (n) => {
-        if (typeof n === "string") patterns.push(n);
-        else if (n?.regex !== undefined) patterns.push(n.regex);
-        for (const k of ["any", "all"]) if (Array.isArray(n?.[k])) n[k].forEach(collect);
-      };
-      collect(r.rule);
-      if (patterns.length > 0 && patterns.every((p) => compiled(p) === null)) {
-        compileWarnRules.push(r.id);
-      }
+    // compile check: any regex that fails toJsRegex lands here lazily;
+    // report rules where any regex failed to compile
+    const patterns = [];
+    const collect = (n) => {
+      if (typeof n === "string") patterns.push(n);
+      else if (n?.regex !== undefined) patterns.push(n.regex);
+      for (const k of ["any", "all"]) if (Array.isArray(n?.[k])) n[k].forEach(collect);
+    };
+    collect(r.rule);
+    if (patterns.length > 0 && patterns.some((p) => compiled(p) === null)) {
+      compileWarnRules.push(r.id);
     }
   }
   findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.ruleId.localeCompare(b.ruleId));
@@ -417,24 +480,27 @@ function main() {
   } catch (err) {
     if (err instanceof CliUsageError) {
       console.error(err.message);
-      process.exit(2);
+      process.exitCode = 2;
+      return;
     }
     throw err;
   }
   if (opts.help) {
     console.log(USAGE_LINE);
-    process.exit(0);
+    return;
   }
   const rulesDirs = opts.rulesDirs.length > 0 ? opts.rulesDirs : [DEFAULT_RULES_DIR];
   for (const rulesDir of rulesDirs) if (!fs.existsSync(rulesDir)) {
     console.error(`rules directory not found: ${rulesDir}`);
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   const targets = opts.targets.length > 0 ? opts.targets : ["."];
   for (const t of targets) {
     if (!fs.existsSync(t)) {
       console.error(`target not found: ${t}`);
-      process.exit(2);
+      process.exitCode = 2;
+      return;
     }
   }
   const { profile, findings, warnings, compileWarnRules, ruleCount, fileCount } = runScan({
@@ -454,9 +520,12 @@ function main() {
     for (const w of warnings) console.error(`  warning: ${w.rule}: ${w.reason}`);
     for (const r of compileWarnRules) console.error(`  RULE_COMPILE_WARNING: ${r} (pattern not JS-compatible)`);
   }
-  process.exit(findings.length > 0 ? 1 : 0);
+  // exitCode, not process.exit(): exiting immediately drops whatever stdout
+  // has not yet drained into a pipe, truncating large --json reports.
+  process.exitCode = findings.length > 0 ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+if (process.argv[1] && fs.existsSync(process.argv[1]) &&
+    fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main();
 }

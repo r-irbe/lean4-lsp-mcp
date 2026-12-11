@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import cp from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { McpServer } from "../src/index.ts";
-import { buildNavRequest, boundNavResult, NAV_MAX_ITEMS, NavRefusal } from "../src/navigation.ts";
+import { buildNavRequest, boundNavResult, boundCompletionResult, completionIsEmpty, NAV_MAX_ITEMS, NavRefusal } from "../src/navigation.ts";
 import { makeFakeLsp } from "./nav_fake_lsp.mjs";
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "nav-ops-"));
@@ -46,6 +46,7 @@ try {
     const expect = {
       hover: "textDocument/hover", definition: "textDocument/definition", typeDefinition: "textDocument/typeDefinition",
       declaration: "textDocument/declaration", implementation: "textDocument/implementation",
+      completion: "textDocument/completion",
       references: "textDocument/references", documentSymbol: "textDocument/documentSymbol",
       workspaceSymbol: "workspace/symbol", findSymbol: "workspace/symbol",
       prepareCallHierarchy: "textDocument/prepareCallHierarchy", codeAction: "textDocument/codeAction",
@@ -63,7 +64,7 @@ try {
   });
 
   await test("document operations sync the document and send the mapped request through the live session", async () => {
-    for (const operation of ["hover", "definition", "typeDefinition", "declaration", "implementation", "references", "prepareCallHierarchy", "codeAction"]) {
+    for (const operation of ["hover", "definition", "typeDefinition", "declaration", "implementation", "completion", "references", "prepareCallHierarchy", "codeAction"]) {
       const out = await nav({ operation, filePath: "A.lean", line: 2, col: 9 });
       assert.equal(out.route, "live", operation);
       assert.equal(out.mode, "exact");
@@ -73,6 +74,19 @@ try {
     }
     await nav({ operation: "documentSymbol", filePath: "A.lean" });
     assert.equal(lastRequest().method, "textDocument/documentSymbol");
+  });
+
+  await test("completion preserves CompletionList payloads and distinguishes empty item lists", async () => {
+    behavior["textDocument/completion"] = () => ({ isIncomplete: true, items: [{ label: "Nat.add" }] });
+    try {
+      const populated = await nav({ operation: "completion", filePath: "A.lean", line: 2, col: 9 });
+      assert.equal(populated.empty, false);
+      assert.deepEqual(populated.result, { isIncomplete: true, items: [{ label: "Nat.add" }] });
+      behavior["textDocument/completion"] = () => ({ isIncomplete: false, items: [] });
+      const empty = await nav({ operation: "completion", filePath: "A.lean", line: 2, col: 9 });
+      assert.equal(empty.empty, true);
+      assert.deepEqual(empty.result, { isIncomplete: false, items: [] });
+    } finally { delete behavior["textDocument/completion"]; }
   });
 
   await test("codeAction is advertise-only: edit/command payloads never leave the server", async () => {
@@ -110,6 +124,14 @@ try {
     assert.equal(bounded.truncated, true);
     assert.equal(bounded.total, NAV_MAX_ITEMS + 5);
     assert.equal(bounded.items.length, NAV_MAX_ITEMS);
+    const list = { isIncomplete: true, items: big };
+    const boundedList = boundCompletionResult(list);
+    assert.equal(boundedList.truncated, true);
+    assert.equal(boundedList.total, NAV_MAX_ITEMS + 5);
+    assert.equal(boundedList.items.length, NAV_MAX_ITEMS);
+    assert.equal(boundedList.isIncomplete, true);
+    assert.equal(completionIsEmpty({ isIncomplete: false, items: [] }), true);
+    assert.equal(completionIsEmpty({ isIncomplete: false, items: [{}] }), false);
     assert.throws(() => boundNavResult("hover", "x".repeat(300 * 1024)), (e) => e instanceof NavRefusal && e.code === "bounds-exceeded");
   });
 
