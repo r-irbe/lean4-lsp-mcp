@@ -107,6 +107,7 @@ try {
     const before = counts();
     const out = JSON.parse(await nav(s, { operation: "capabilities" }));
     assert.ok(out.operations.includes("hover"));
+    assert.ok(out.operations.includes("completion"));
     assert.ok(!out.operations.includes("rename"));
     assert.deepEqual(counts(), before);
   });
@@ -131,6 +132,7 @@ try {
     await assert.rejects(nav(s, { operation: "rename", filePath: "A.lean" }), /must be one of/);
     await assert.rejects(nav(s, { operation: "hover" }), /requires 'filePath'/);
     await assert.rejects(nav(s, { operation: "hover", filePath: "A.lean", line: 0 }), /positive integers/);
+    await assert.rejects(nav(s, { operation: "completion", filePath: "A.lean", line: 0 }), /positive integers/);
     await assert.rejects(nav(s, { operation: "codeAction", filePath: "A.lean", apply: true }), /advertise-only/);
     await assert.rejects(nav(s, { operation: "workspaceSymbol" }), /requires a non-empty 'query'/);
     assert.deepEqual(counts(), before);

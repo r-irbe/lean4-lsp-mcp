@@ -18,6 +18,7 @@ import { Lean4IleanIndex } from "../src/index.ts";
 console.log("=== Testing .ilean declaration reference graph ===");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lean-ilean-"));
+fs.writeFileSync(path.join(root, "lakefile.toml"), 'name = "ilean_fixture"\n');
 const libDir = path.join(root, ".lake", "build", "lib", "lean");
 fs.mkdirSync(libDir, { recursive: true });
 
