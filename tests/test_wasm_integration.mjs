@@ -4,10 +4,17 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { LeanAbstractInterpreter, diagnoseLeanSourceWasm } from "../src/abstract_interpreter.ts";
+import {
+  LeanAbstractInterpreter,
+  diagnoseLeanSourceWasm,
+  getLoadedWasmResourceCount,
+  loadWasmResources,
+  syncWasmProjectConfig,
+} from "../src/abstract_interpreter.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -153,7 +160,22 @@ const kernelDiags = diagnoseLeanSourceWasm(
   "def step (x : Nat) : Nat := by\n  let y := x + 1\n  exact y\ndef nextDef : Nat := 1\n",
   1
 );
-assert.ok(kernelDiags.some((d) => d.code === "KERNEL-LAW-03"), "Expected KERNEL-LAW-03 for let inside by-block followed by top-level def");
+assert.ok(kernelDiags.some((d) => d.code === "KERNEL-LAW-01"), "Expected KERNEL-LAW-01 for let inside by-block followed by top-level def");
+assert.ok(fullBufDiags.every((d) => d.evidenceTier === "sound_static" || d.evidenceTier === "heuristic_advisory"), "Expected evidenceTier on every WasmSourceDiagnostic");
+const soundDiag = diagnoseLeanSourceWasm("theorem sub_thm (a b : Nat) : a - b + b = a := by omega\n", 1).find((d) => d.code === "SOUND-01");
+assert.equal(soundDiag?.evidenceTier, "sound_static");
+
+const utf16Header = "theorem bits (\u{1D553} : BitVec 8) : \u{1D553} \u2192 \u{1D553} = \u{1D553} := by rfl";
+const utf16Diags = diagnoseLeanSourceWasm(`${utf16Header}\r\n`, 1);
+const utf16BvDiag = utf16Diags.find((d) => d.altproofRoute === "bv_decide");
+assert.ok(utf16BvDiag, "Expected ALTPROOF-ROUTE bv_decide diagnostic for UTF-16 header");
+assert.deepEqual(utf16BvDiag.range, [0, 0, 0, utf16Header.length]);
+
+const utf16CapSource = `theorem bits (${" ".repeat(65)}\u{1D553} : BitVec 8) : x = x := by rfl\r\n`;
+const utf16CapDiags = diagnoseLeanSourceWasm(utf16CapSource, 1);
+const utf16CapBvDiag = utf16CapDiags.find((d) => d.altproofRoute === "bv_decide");
+assert.ok(utf16CapBvDiag, "Expected ALTPROOF-ROUTE bv_decide diagnostic at 80-code-unit surrogate boundary");
+assert.deepEqual(utf16CapBvDiag.range, [0, 0, 0, 79]);
 console.log("  [PASS] WASM Full-Buffer UTF-8 Source Diagnostics (lean_analyzer_diagnose_utf8)");
 
 // Test KnownBits64 transfer function in WASM
@@ -175,6 +197,133 @@ const kbView = new BigUint64Array(kbMemory.buffer, kbOutZero, 2);
 assert.equal(kbView[0], BigInt.asUintN(64, ~15n), "Expected exact KnownBits64 known_zero for 10 + 5 = 15");
 assert.equal(kbView[1], 15n, "Expected exact KnownBits64 sum 10 + 5 = 15");
 console.log("  [PASS] WASM KnownBits64 Abstract Domain Transfer (lean_analyzer_known_bits64_add)");
+
+// Test M4.1 resource loading (no_grind = true, [[altproof.tactics]], "{}" reset, syncWasmProjectConfig)
+{
+  const customInst = wasmModule.instance;
+  const baselineCount = getLoadedWasmResourceCount(customInst);
+  assert.ok(baselineCount > 0, "Expected compiled-in default resource entries");
+
+  const grindMarkerSrc = "theorem g (MyGrindMarker : Nat) : MyGrindMarker = MyGrindMarker := by rfl\n";
+  const ringMarkerSrc = "theorem r (MyRingMarker : Nat) : MyRingMarker = MyRingMarker := by rfl\n";
+
+  // 1. [[altproof.tactics]] without no_grind emits my_grind_tac (replacement = "by grind") route under profileMode=0
+  const loadedWithGrind = loadWasmResources(
+    '[[altproof.tactics]]\nname = "my_grind_tac"\nreplacement = "by grind"\nroute = "eqsat-congruence-closure"\nmatch = "MyGrindMarker"\nsummary = "Close via grind"\n\n[[altproof.tactics]]\nname = "custom_ring_tac"\nreplacement = "by custom_ring_tac"\nroute = "custom-ring"\nmatch = "MyRingMarker"\nsummary = "Use custom_ring_tac"\n',
+    customInst,
+  );
+  assert.ok(loadedWithGrind >= baselineCount + 2, `Expected custom tactics to increment count (${loadedWithGrind} vs ${baselineCount})`);
+  assert.equal(getLoadedWasmResourceCount(customInst), loadedWithGrind);
+
+  const emittedGrind = diagnoseLeanSourceWasm(grindMarkerSrc, 0, customInst);
+  assert.ok(
+    emittedGrind.some((d) => d.code === "ALTPROOF-ROUTE" && d.operator === "my_grind_tac"),
+    `Expected [[altproof.tactics]] my_grind_tac to match when no_grind is unset, got: ${JSON.stringify(emittedGrind)}`,
+  );
+
+  // 2. Adding [rules] no_grind = true suppresses my_grind_tac while keeping non-grind custom_ring_tac
+  const loadedNoGrind = loadWasmResources(
+    '[rules]\nno_grind = true\n\n[[altproof.tactics]]\nname = "my_grind_tac"\nreplacement = "by grind"\nroute = "eqsat-congruence-closure"\nmatch = "MyGrindMarker"\nsummary = "Close via grind"\n\n[[altproof.tactics]]\nname = "custom_ring_tac"\nreplacement = "by custom_ring_tac"\nroute = "custom-ring"\nmatch = "MyRingMarker"\nsummary = "Use custom_ring_tac"\n',
+    customInst,
+  );
+  assert.ok(loadedNoGrind >= baselineCount + 2);
+  assert.equal(
+    diagnoseLeanSourceWasm(grindMarkerSrc, 0, customInst).some((d) => d.operator === "my_grind_tac"),
+    false,
+    "Expected no_grind = true to suppress grind custom tactic recommendation",
+  );
+  assert.ok(
+    diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+    "Expected non-grind custom tactic custom_ring_tac to remain active under no_grind = true",
+  );
+
+  // 3. "{}" reset clears custom tactics and restores baseline count
+  const resetCount = loadWasmResources("{}", customInst);
+  assert.equal(resetCount, baselineCount, 'Expected "{}" reset to restore baseline resource count');
+  assert.equal(
+    diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+    false,
+    'Expected "{}" reset to clear custom_ring_tac',
+  );
+
+  // 4. syncWasmProjectConfig loads lean-project.toml and resets via "{}" when switching to unconfigured dir
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wasm-sync-cfg-"));
+  try {
+    const projWithCfg = path.join(tmpDir, "with-cfg");
+    const projNoCfg = path.join(tmpDir, "no-cfg");
+    fs.mkdirSync(projWithCfg, { recursive: true });
+    fs.mkdirSync(projNoCfg, { recursive: true });
+    fs.writeFileSync(
+      path.join(projWithCfg, "lean-project.toml"),
+      '[rules]\nno_grind = true\n\n[[altproof.tactics]]\nname = "custom_ring_tac"\nreplacement = "by custom_ring_tac"\nroute = "custom-ring"\nmatch = "MyRingMarker"\nsummary = "Use custom_ring_tac"\n',
+      "utf-8",
+    );
+
+    const syncedCfg = syncWasmProjectConfig(projWithCfg, undefined, customInst);
+    assert.equal(syncedCfg.noGrind, true);
+    assert.ok(syncedCfg.configPath && syncedCfg.configPath.endsWith("lean-project.toml"));
+    assert.ok(
+      diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+      "syncWasmProjectConfig must load [[altproof.tactics]] from lean-project.toml",
+    );
+
+    const syncedReset = syncWasmProjectConfig(projNoCfg, undefined, customInst);
+    assert.equal(syncedReset.configPath, null);
+    assert.equal(syncedReset.noGrind, false);
+    assert.equal(getLoadedWasmResourceCount(customInst), baselineCount);
+    assert.equal(
+      diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+      false,
+      "syncWasmProjectConfig must reset WASM registry via '{}' when switching to project without config",
+    );
+
+    // 5. Oversized (> scratchLen) lean-project.toml must NOT poison wasmLoadedBundleCache on repeated calls
+    const syncedBeforeOversize = syncWasmProjectConfig(projWithCfg, undefined, customInst);
+    assert.ok(syncedBeforeOversize.loadedEntries >= baselineCount + 1);
+    assert.ok(
+      diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+      "Expected custom_ring_tac before switching to oversized config",
+    );
+
+    const projOversized = path.join(tmpDir, "oversized-cfg");
+    fs.mkdirSync(projOversized, { recursive: true });
+    const scratchLen = exports.lean_analyzer_get_scratch_len() >>> 0;
+    const oversizedToml =
+      '[rules]\nno_grind = true\n\n# ' + "x".repeat(scratchLen + 4096) + "\n";
+    fs.writeFileSync(path.join(projOversized, "lean-project.toml"), oversizedToml, "utf-8");
+
+    const oversize1 = syncWasmProjectConfig(projOversized, undefined, customInst);
+    assert.equal(oversize1.loadedEntries, 0, "First oversized sync must report loadedEntries: 0");
+    assert.ok(oversize1.warning && oversize1.warning.length > 0, "First oversized sync must emit a warning");
+    assert.equal(
+      diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+      false,
+      "Oversized sync failure must fail closed and clear prior custom tactics",
+    );
+
+    const oversize2 = syncWasmProjectConfig(projOversized, undefined, customInst);
+    assert.equal(oversize2.loadedEntries, 0, "Repeated oversized sync must still report loadedEntries: 0 (no cache poisoning)");
+    assert.ok(oversize2.warning && oversize2.warning.length > 0, "Repeated oversized sync must still emit a warning");
+
+    const recovered = syncWasmProjectConfig(projWithCfg, undefined, customInst);
+    assert.ok(recovered.loadedEntries >= baselineCount + 1, "Switching back to valid config must reload entries");
+    assert.ok(
+      diagnoseLeanSourceWasm(ringMarkerSrc, 0, customInst).some((d) => d.operator === "custom_ring_tac"),
+      "Switching back to valid config must restore custom_ring_tac",
+    );
+
+    // 6. Mock instance missing lean_analyzer_load_resources_json must also report 0 on repeated calls
+    const mockInst = { exports: { lean_analyzer_get_loaded_resource_count: () => 37 } };
+    const mock1 = syncWasmProjectConfig(projWithCfg, undefined, mockInst);
+    const mock2 = syncWasmProjectConfig(projWithCfg, undefined, mockInst);
+    assert.equal(mock1.loadedEntries, 0);
+    assert.equal(mock2.loadedEntries, 0);
+    assert.ok(mock1.warning && mock2.warning);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+  console.log("  [PASS] WASM Resource Bundle Loading & Config Sync (lean_analyzer_load_resources_json)");
+}
 
 console.log("All Real Lean WASM Engine Integration tests passed 100% cleanly!");
 

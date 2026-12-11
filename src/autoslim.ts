@@ -21,6 +21,10 @@ import {
   leanEnvironmentFingerprint,
   type LeanContext,
 } from "./project_root.ts";
+import {
+  discoverLeanProjectConfig,
+  parseLeanProjectTomlConfig,
+} from "./abstract_interpreter.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -128,6 +132,8 @@ export interface AutoSlimOptions {
   maxVerificationAttempts?: number;
   rankBySize?: boolean;
   rankingHistoryPath?: string;
+  configPath?: string;
+  noGrind?: boolean;
   /** Optional Virtual LSP verifier callback injected by FileWorkerManager. */
   lspVerifier?: (candidateContent: string, timeoutMs: number) => Promise<{
     ok: boolean;
@@ -203,6 +209,7 @@ function verificationContext(leanRoot: string, options: AutoSlimOptions, backend
       inputs: compiledInputsFingerprint(leanRoot, options.leanContext, effectiveRoots), compilerIdentity,
       analyzerHash, policyFiles, backend, timeout: options.timeoutMs ?? 25000,
       routes: options.routes || [], allowAltProofImport: options.allowAltProofImport === true,
+      configPath: options.configPath || null, noGrind: options.noGrind === true,
     }));
   };
 }
@@ -239,14 +246,26 @@ export const ALTPROOF_CUSTOM_TACTICS = new Set<string>([
   "gcongr_pos",
   "wellformed_tac",
   "channel_fields",
+  "sup_norm_scale",
+  "deriv_quot_ring",
+  "fin_border_simp",
   "eqsat_rw",
+  "eqsat_rw_sair",
+  "eqsat_rw_kernel",
   "egg_rw",
   "backchain",
   "contra_direct",
   "grind_close",
+  "sair_decide",
   "kernel_decide",
+  "sair_elegance?",
+  "kernel_elegance?",
   "elegance?",
   "bfs_elegance?",
+  "eval_nat%",
+  "preunfold%",
+  "swar_unroll%",
+  "unroll_nat_rec%",
   "alt_proof",
 ]);
 
@@ -269,18 +288,25 @@ export const ROUTE_TACTIC_CASCADES: Record<string, readonly string[]> = {
 
 /** Resolve the bundled or workspace `lean-analyzer` binary path. */
 export function resolveLeanAnalyzerBin(explicitBin?: string): string | null {
+  const name = process.platform === "win32" ? "lean-analyzer.exe" : "lean-analyzer";
+  const bundled = process.platform === "linux" && process.arch === "x64"
+    ? path.resolve(__dirname, "../bin", name)
+    : "";
+  const cargoHome = process.env.CARGO_HOME || path.join(os.homedir(), ".cargo");
   const candidates = [
     explicitBin || "",
     process.env.LEAN_ANALYZER_BIN || "",
-    path.resolve(__dirname, "../bin/lean-analyzer"),
-    path.resolve(__dirname, "../../../crates/lean-analyzer/target/release/lean-analyzer"),
-    path.resolve(__dirname, "../../../target/release/lean-analyzer"),
-    path.join(os.homedir(), ".local", "bin", "lean-analyzer"),
+    bundled,
+    path.join(cargoHome, "bin", name),
+    path.resolve(__dirname, "../../lean-analyzer/target/release", name),
+    path.resolve(__dirname, "../../../crates/lean-analyzer/target/release", name),
+    path.resolve(__dirname, "../../../target/release", name),
+    path.join(os.homedir(), ".local", "bin", name),
   ].filter(Boolean);
   for (const cand of candidates) {
     try {
       if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
-        return cand;
+        return path.resolve(cand);
       }
     } catch {
       // ignore unreadable candidate
@@ -386,7 +412,7 @@ export function detectAltProofAvailability(
       if (!fs.existsSync(absFile)) return false;
       const txt = fs.readFileSync(absFile, "utf-8");
       return (
-        /\b(?:elab|macro)\s+"?(?:sum_congr_ring|finset_mono|finset_nonneg|convex_comb|markov_row_sum|matrix_pos|eqsat_rw|grind_close|solve_by_elim_bounded)\b/.test(
+        /\b(?:elab|macro)\s+"?(?:sum_congr_ring|finset_mono|finset_nonneg|convex_comb|markov_row_sum|matrix_pos|sup_norm_scale|deriv_quot_ring|fin_border_simp|eqsat_rw|eqsat_rw_sair|eqsat_rw_kernel|grind_close|solve_by_elim_bounded|sair_decide|kernel_decide|sair_elegance\?|kernel_elegance\?|eval_nat%|preunfold%|swar_unroll%|unroll_nat_rec%)(?=[\s"(\[]|$)/.test(
           txt
         ) || /\bimport\s+[A-Za-z0-9_.']*AltProof\b/.test(txt)
       );
@@ -496,12 +522,14 @@ export function insertModuleImport(sourceText: string, moduleName: string): stri
 export function buildCandidateTacticList(
   route: string,
   primaryReplacement: string,
-  allowCustomAltProof: boolean
+  allowCustomAltProof: boolean,
+  noGrind: boolean = false
 ): string[] {
   const ordered: string[] = [];
   const push = (raw: string) => {
     const norm = raw.trim().startsWith("by ") ? raw.trim() : `by ${raw.trim()}`;
     if (!norm || ordered.includes(norm)) return;
+    if (noGrind && /\b(?:grind|grind_close)\b/.test(norm)) return;
     if (!allowCustomAltProof && requiresAltProofTactic(norm)) return;
     ordered.push(norm);
   };
@@ -512,7 +540,7 @@ export function buildCandidateTacticList(
 }
 
 /** Preserve explicit definition hints when replacing a structural proof as a whole. */
-export function buildUnfoldingTactics(proof: string): string[] {
+export function buildUnfoldingTactics(proof: string, noGrind: boolean = false): string[] {
   const names = new Set<string>();
   for (const match of stripLeanCommentsAndStrings(proof).matchAll(/\bunfold[ \t]+([^;\n]+)/g)) {
     const args = match[1].split(/\s+at\b/)[0].trim().split(/\s+/);
@@ -522,7 +550,10 @@ export function buildUnfoldingTactics(proof: string): string[] {
   }
   if (names.size === 0) return [];
   const defs = [...names].join(", ");
-  return [`by simp_all [${defs}]`, `by grind [${defs}]`, `by simp [${defs}]`];
+  const tactics = [`by simp_all [${defs}]`];
+  if (!noGrind) tactics.push(`by grind [${defs}]`);
+  tactics.push(`by simp [${defs}]`);
+  return tactics;
 }
 
 /** Discover `ALTPROOF-ROUTE` quickfix candidates on `absPath` via `lean-analyzer lint --format=json`. */
@@ -532,19 +563,28 @@ export function discoverAutoSlimCandidates(
     analyzerBin?: string;
     routes?: string[];
     allowCustomAltProof: boolean;
+    configPath?: string;
+    noGrind?: boolean;
   }
 ): AutoSlimCandidate[] {
   const bin = resolveLeanAnalyzerBin(options.analyzerBin);
   if (!bin) {
     throw new Error(
-      "lean-analyzer binary not found; build crates/lean-analyzer or set LEAN_ANALYZER_BIN"
+      "Native lean-analyzer binary not found; install lean-analyzer or set LEAN_ANALYZER_BIN"
     );
   }
-  const proc = spawnSync(bin, ["lint", absPath, "--format=json"], {
+  const lintArgs = ["lint", absPath, "--format=json"];
+  if (options.configPath) {
+    lintArgs.push("--config", options.configPath);
+  }
+  const proc = spawnSync(bin, lintArgs, {
     encoding: "utf-8",
     maxBuffer: 16 * 1024 * 1024,
     timeout: 30000,
   });
+  if (proc.error) {
+    throw new Error(`Could not run lean-analyzer at ${bin}: ${proc.error.message}`, { cause: proc.error });
+  }
   if (proc.status !== 0) {
     throw new Error(
       `lean-analyzer lint failed (exit ${proc.status}): ${(proc.stderr || proc.stdout || "").trim()}`
@@ -565,7 +605,8 @@ export function discoverAutoSlimCandidates(
     const candidateTactics = buildCandidateTacticList(
       route,
       primaryReplacement,
-      options.allowCustomAltProof
+      options.allowCustomAltProof,
+      options.noGrind === true
     );
     if (candidateTactics.length === 0) continue;
     candidates.push({
@@ -819,10 +860,24 @@ export async function runKernelVerifiedAutoSlim(
   const allowCustomAltProof =
     avail.importedInFile || (options.allowAltProofImport === true && avail.availableModule !== null);
 
+  const explicitCfg = options.configPath
+    ? (path.isAbsolute(options.configPath) ? options.configPath : path.resolve(projectRoot, options.configPath))
+    : undefined;
+  const discoveredCfg =
+    discoverLeanProjectConfig(path.dirname(absPath), explicitCfg) ??
+    discoverLeanProjectConfig(leanRoot, explicitCfg);
+  const parsedCfg = discoveredCfg
+    ? parseLeanProjectTomlConfig(discoveredCfg.configText, path.dirname(discoveredCfg.configPath))
+    : { noGrind: false, extraDirs: [] };
+  const effectiveConfigPath = discoveredCfg?.configPath ?? explicitCfg;
+  const noGrind = options.noGrind ?? (parsedCfg.noGrind || parsedCfg.profile === "kernel");
+
   const rawCandidates = discoverAutoSlimCandidates(absPath, {
     analyzerBin: options.analyzerBin,
     routes: options.routes,
     allowCustomAltProof,
+    configPath: effectiveConfigPath,
+    noGrind,
   });
   assertSourceUnchanged();
 
@@ -886,7 +941,11 @@ export async function runKernelVerifiedAutoSlim(
     );
   }
   const backendUsed: "lsp" | "batch" = useLsp ? "lsp" : "batch";
-  const currentContext = verificationContext(leanRoot, options, backendUsed);
+  const currentContext = verificationContext(
+    leanRoot,
+    { ...options, configPath: effectiveConfigPath, noGrind },
+    backendUsed
+  );
   const contextFingerprint = currentContext();
   const identity = contentHash(JSON.stringify([absPath, sourceHashBefore, contextFingerprint]));
   const journal = new AutoSlimJournal(path.resolve(options.checkpointDir || path.join(leanRoot, ".lake/autoslim-checkpoints")), identity, options.resume === false);
@@ -986,7 +1045,7 @@ export async function runKernelVerifiedAutoSlim(
     }
     const oldLines = oldSlice.split("\n").length;
     const oldBytes = Buffer.byteLength(oldSlice);
-    const tactics = [...new Set([...buildUnfoldingTactics(oldSlice), ...cand.candidateTactics])].filter(tac =>
+    const tactics = [...new Set([...buildUnfoldingTactics(oldSlice, noGrind), ...cand.candidateTactics])].filter(tac =>
       isSafeProofReplacement(tac) && !hasForbiddenUnicode(tac)
       && (tac.split("\n").length < oldLines || (tac.split("\n").length === oldLines && Buffer.byteLength(tac) < oldBytes)));
     if (tactics.length === 0) {
