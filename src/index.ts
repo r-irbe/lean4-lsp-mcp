@@ -89,6 +89,7 @@ function leanContextUnavailable(invocation: LeanInvocation): string {
 }
 
 import { LeanAbstractInterpreter } from "./abstract_interpreter.ts";
+import { extractLeanProofWindow } from "./lean_source.ts";
 export * from "./abstract_interpreter.ts";
 import { auditLeanProofFidelity, type ProofFidelityDiagnostic } from "./proof_fidelity_audit.ts";
 export * from "./proof_fidelity_audit.ts";
@@ -9114,10 +9115,7 @@ export class McpServer {
       if (fs.existsSync(absPath)) {
         if (!proofText && line > 0) {
           try {
-            const srcLines = fs.readFileSync(absPath, "utf-8").split(/\r?\n/);
-            const startIdx = Math.max(0, line - 1);
-            const endIdx = Math.min(srcLines.length, startIdx + 25);
-            proofText = srcLines.slice(startIdx, endIdx).join("\n");
+            proofText = extractLeanProofWindow(fs.readFileSync(absPath, "utf-8"), line);
           } catch {
             // ignore read error
           }
