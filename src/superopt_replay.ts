@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 export const SUPEROPT_REPLAY_SYMBOL = "superopt_square_replay";
 export const SUPEROPT_DISCOVERY_SYMBOL = "superopt_discovery_replay";
@@ -944,14 +945,45 @@ export async function runSuperoptPmuCalibrate(args: {
   if (!args.pmuPayload || typeof args.pmuPayload !== "object" || Array.isArray(args.pmuPayload)) {
     throw new Error("Missing or invalid argument: 'pmuPayload' (expected JSON object)");
   }
-  return await runSuperoptCli({
-    subcommand: "pmu-calibrate",
-    stdinPayload: args.pmuPayload,
-    superoptRoot: args.superoptRoot,
-    pythonBin: args.pythonBin,
-    timeoutMs: args.timeoutMs,
-    abort: args.abort,
-  });
+  const payload = args.pmuPayload;
+  const isReportEnvelope = payload.op === "benchlab_report" ||
+    payload.schema === "bench-report-v1" || payload.schema === "bench-report-v2";
+  const report = record(isReportEnvelope && Object.hasOwn(payload, "report") ? payload.report : payload);
+  const isV2 = report?.schema === "bench-report-v2";
+  const upgrade = "environment_unavailable: install a lean-kernel-superopt reader that supports bench-report-v2";
+  let result: Record<string, unknown>;
+  try {
+    result = await runSuperoptCli({
+      subcommand: "pmu-calibrate",
+      stdinPayload: payload,
+      superoptRoot: args.superoptRoot,
+      pythonBin: args.pythonBin,
+      timeoutMs: args.timeoutMs,
+      abort: args.abort,
+    });
+  } catch (error) {
+    if (isV2 && error instanceof Error &&
+        /: (?:Expected a bench-report-v1 object|PMU calibration payload requires a non-empty string 'op')$/.test(error.message)) {
+      throw new Error(upgrade, { cause: error });
+    }
+    throw error;
+  }
+  if (isV2 && (result.op !== "benchlab_report" || result.source_schema !== "bench-report-v2")) {
+    throw new Error(upgrade);
+  }
+  const provenance = report?.provenance as Record<string, unknown> | undefined;
+  if (isV2 && (typeof report.run_id !== "string" || result.run_id !== report.run_id ||
+      typeof provenance?.mode !== "string" || result.mode !== provenance.mode ||
+      result.promotion_eligible !== false ||
+      !report.evidence || !isDeepStrictEqual(result.declared_evidence, report.evidence) ||
+      Object.values(record(result.candidates)).some(candidate => {
+        const output = record(candidate);
+        return output.verdict === "PROMOTE" ||
+          Object.values(record(output.slots)).some(slot => record(slot).verdict === "PROMOTE");
+      }))) {
+    throw new Error("superopt pmu-calibrate returned an inconsistent bench-report-v2 result");
+  }
+  return result;
 }
 
 export async function runSuperoptTraceSelect(args: {

@@ -354,16 +354,32 @@ console.log("Running SOTA Upgrades Test Suite...");
       "prioritizes and merges `*-domain-deltas.md` in skills-overrides/skills/"
     );
 
-    // Verify 5 canonical roles cover all 29 MCP tools + skill_aliases & packs resolution
+    // Verify 5 canonical roles cover all 28 MCP tools + skill_aliases & packs resolution
+    const toolkit = path.join(tmpDir, "skills");
+    const registryDir = path.join(toolkit, "agents", "facets");
+    const packSkill = path.join(toolkit, "packs", "applied-strategy", "skills", "math-strategy-studio");
+    fs.mkdirSync(registryDir, { recursive: true });
+    fs.mkdirSync(packSkill, { recursive: true });
+    fs.writeFileSync(path.join(registryDir, "registry.json"), JSON.stringify({
+      skill_aliases: { "lean-enforcement": "lean-verification-gate" },
+    }));
+    fs.writeFileSync(path.join(packSkill, "SKILL.md"), "# Math Strategy Studio\n");
     const aliasedDispatch = JSON.parse(
       await server.executeTool("lean_skill_dispatch", {
-        skillOrQuery: "lean-enforcement",
+        skillOrQuery: alias,
         role: "auditor",
         projectRoot: tmpDir,
       })
     );
+    const unaliased = await dispatchAlias();
+    assert.strictEqual(unaliased.skill, alias);
+    assert.strictEqual(unaliased.aliasedFrom, undefined);
+
+    fs.writeFileSync(registry, JSON.stringify({ skill_aliases: { [alias]: "lean-verification-gate" } }));
+    const aliasedDispatch = await dispatchAlias();
     assert.strictEqual(aliasedDispatch.skill, "lean-verification-gate", "resolves retired skill alias via registry.json");
-    assert.strictEqual(aliasedDispatch.aliasedFrom, "lean-enforcement");
+    assert.strictEqual(aliasedDispatch.aliasedFrom, alias);
+    assert.strictEqual(aliasedDispatch.sourcePath, verificationSkill);
 
     const packDispatch = JSON.parse(
       await server.executeTool("lean_skill_dispatch", {
