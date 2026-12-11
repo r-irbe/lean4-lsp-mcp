@@ -9369,16 +9369,18 @@ export class McpServer {
       : fs.realpathSync(executionRoot) === fs.realpathSync(this.projectRoot) ? this.leanContext : undefined;
     return this.runLeanStdin(args.code, context, args.timeoutMs, executionRoot);
   }
-
+  
   private async runLeanStdin(
     code: string,
     context: LeanContext | undefined = this.leanContext,
     timeoutMsArg?: unknown,
-    maxTimeoutMs: number = 120000
+    maxTimeoutMs: number = 120000,
+    executionRoot: string = this.projectRoot
   ): Promise<string> {
     const invocation = planLeanInvocation(executionRoot, ["--stdin"], context);
     const unavailable = leanContextUnavailable(invocation);
     if (unavailable) throw new LeanExecutionFailure(unavailable);
+    const fail = (text: string): Promise<string> => Promise.reject(new LeanExecutionFailure(text));
     const rawDefaultTimeout = Number(process.env.LEAN_RUN_CODE_TIMEOUT_MS);
     const defaultTimeoutMs =
       Number.isInteger(rawDefaultTimeout) && rawDefaultTimeout >= 1000 ? rawDefaultTimeout : 30000;
@@ -9405,7 +9407,7 @@ export class McpServer {
           /ETIMEDOUT|timed out/i.test(String(err?.message || ""));
         const combined = `${err.stdout || ""}${err.stderr || ""}` || String(err.message || err);
         if (isTimedOut) {
-          throw new LeanExecutionFailure(
+          return fail(
             `Error: timeout_expired after ${timeoutMs}ms (${err.message || "Lean stdin execution timed out"})\n` +
               `Output: ${err.stdout || ""}\n` +
               `Error Output: ${err.stderr || ""}\n` +
@@ -9414,13 +9416,14 @@ export class McpServer {
               `${explainLeanFailure(combined, invocation)}`
           );
         }
-        throw new LeanExecutionFailure(
+        return fail(
           `Error: ${err.message || String(err)}\nOutput: ${err.stdout || ""}\nError Output: ${err.stderr || ""}${explainLeanFailure(combined, invocation)}`
         );
       }
     }
 
-    return await new Promise<string>((resolve, reject) => {
+    return new Promise<string>((resolve, reject) => {
+      const failAsync = (text: string) => reject(new LeanExecutionFailure(text));
       let stdout = "";
       let stderr = "";
       let outputBytes = 0;
