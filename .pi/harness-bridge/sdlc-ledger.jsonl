@@ -1,0 +1,1 @@
+{"ts":"2026-11-02T03:12:03.463Z","kind":"gate-fired","gateId":"G5","detail":"python3 - <<'PY'\nimport hashlib,json,subprocess\nfrom pathlib import Path\nroot=Path.cwd(); lens=root.parent/'pi-lens'\nh=l"}

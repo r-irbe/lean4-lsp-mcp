@@ -1,0 +1,19 @@
+{
+  "status": "restored-and-green",
+  "activeMutation": null,
+  "originalSourceHash": "f49cb18bbf9dff5b3696f31a4bfc19a88f96dccbeb59ddc8bc6de086083cbe30",
+  "mutatedSourceHash": "c72035f38ee797e64eac2abcd28493827a4b69f8e6ef13bcb397479607bb5c05",
+  "sourceHashesVerified": true,
+  "generatedHashesVerified": true,
+  "results": [
+    {
+      "name": "generated-context-gate",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/dispatch/runners/cpp-check.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "reports actionable environment-unavailable rather than a target source error without context",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/generated-context-gate-tests.log"
+    }
+  ]
+}

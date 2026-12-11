@@ -1,0 +1,45 @@
+{
+  "status": "exception-stop-no-promotion",
+  "activeMutation": "generated-context-gate",
+  "originalSourceHash": "f49cb18bbf9dff5b3696f31a4bfc19a88f96dccbeb59ddc8bc6de086083cbe30",
+  "mutatedSourceHash": "7fca2dcc8a842435352a940278908c804ea7e3ce7c54fdd5160cf1b1fd904433",
+  "error": "generated-context-gate: COMPILE FAILURE, not killed: /home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/generated-context-gate-build.log",
+  "results": [
+    {
+      "name": "version-admission",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lean-context.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "loads a trusted typed Lean context into the registered producer without global module roots",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/version-admission-tests.log"
+    },
+    {
+      "name": "target-include-plan",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lean-context.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "uses only the admitted A/B/A target includes and preserves genuine C errors",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/target-include-plan-tests.log"
+    },
+    {
+      "name": "registry-trust",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lsp/config.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "refuses project Lean context under untrusted or unknown pi trust without falling back to ambient Lake",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/registry-trust-tests.log"
+    },
+    {
+      "name": "rejected-context-presence",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lsp/config.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "does not fall back to ambient Lake when the schema rejects an explicitly requested context",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/rejected-context-presence-tests.log"
+    }
+  ]
+}

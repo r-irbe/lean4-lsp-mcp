@@ -1,0 +1,90 @@
+{
+  "environment": "Isolated worktrees only; HOME/TMPDIR under each .remediation-831; standard Vitest owned worker homes unchanged; PI_LENS_TEST_MAX_WORKERS=6; no install/network/adoption. See exact mutation argv in checkpoints.",
+  "commands": [
+    {
+      "command": "node --experimental-strip-types --test tests/test_ffi_admission.mjs",
+      "cwd": "lean-lsp-mcp",
+      "result": "failed",
+      "summary": "Expected pre-fix red: 3/3 fail",
+      "log": ".remediation-831/mcp-red.log"
+    },
+    {
+      "command": "node node_modules/vitest/vitest.mjs run tests/clients/dispatch/runners/cpp-check-review831.test.ts --configLoader runner --cache=false",
+      "cwd": "pi-lens",
+      "result": "failed",
+      "summary": "Authoritative corrected-global pre-fix red: 12/15 fail; valid partial/full-recovery controls pass",
+      "log": ".remediation-831/pi-red-canonical-global.log"
+    },
+    {
+      "command": "python3 .remediation-831/source_mutations.py",
+      "cwd": "lean-lsp-mcp",
+      "result": "failed",
+      "summary": "Attempt 1 stopped/restored for spec/TAP reporter mismatch; not counted",
+      "log": ".remediation-831/mutation-run.log"
+    },
+    {
+      "command": "python3 .remediation-831/source_mutations.py",
+      "cwd": "lean-lsp-mcp",
+      "result": "failed",
+      "summary": "Attempt 2: two valid F1 kills retained; F2 run unaccepted due additional test TypeError; stopped/restored",
+      "log": ".remediation-831/mutation-attempt-2-run.log"
+    },
+    {
+      "command": "python3 .remediation-831/source_mutations.py",
+      "cwd": "lean-lsp-mcp",
+      "result": "passed",
+      "summary": "Final approved remaining-F2\u2013F5 retry: four compile-valid mutants / five exact intended witnesses; restored hashes and normal tests green",
+      "log": ".remediation-831/mutation-final-run.log"
+    },
+    {
+      "command": "node node_modules/typescript/bin/tsc",
+      "cwd": "lean-lsp-mcp",
+      "result": "passed",
+      "summary": "Final production compilation",
+      "log": ".remediation-831/final-build.log"
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-concurrency=1 tests/test_project_root.mjs tests/test_lean_environment.mjs tests/test_lean_context.mjs tests/test_ffi_admission.mjs tests/test_diagnostics_ready.mjs tests/test_file_worker_manager.mjs tests/test_architecture.mjs tests/test_rules_fixtures.mjs",
+      "cwd": "lean-lsp-mcp",
+      "result": "passed",
+      "summary": "21/21; no skips",
+      "log": ".remediation-831/final-tests.log"
+    },
+    {
+      "command": "node node_modules/typescript/bin/tsc --project .remediation-831/tsconfig.in-place.json",
+      "cwd": "pi-lens",
+      "result": "passed",
+      "summary": "Final sanctioned in-place production emit; no handwritten JS",
+      "log": ".remediation-831/final-build.log"
+    },
+    {
+      "command": "node node_modules/typescript/bin/tsc --project .remediation-831/tsconfig.changed-tests.json --noEmit",
+      "cwd": "pi-lens",
+      "result": "passed",
+      "summary": "Four relevant test files plus source imports",
+      "log": ".remediation-831/final-changed-types.log"
+    },
+    {
+      "command": "node node_modules/typescript/bin/tsc --project tsconfig.json --noEmit",
+      "cwd": "pi-lens",
+      "result": "failed",
+      "summary": "Fresh full-root failure: missing fast-check/inferred-any and unchanged SDK-test createToolContext diagnostics; not hidden or repaired",
+      "log": ".remediation-831/final-root-types.log"
+    },
+    {
+      "command": "node node_modules/vitest/vitest.mjs run tests/clients/lean-context.test.ts tests/clients/lsp/lean-server.test.ts tests/clients/dispatch/runners/cpp-check-lean-context.test.ts tests/clients/dispatch/runners/cpp-check-review831.test.ts tests/clients/lsp/lsp-registry-trust.test.ts tests/clients/dispatch/runners/java-csharp-runners.test.ts tests/config/pi-lens-config-schema.test.ts tests/clients/lsp/session-root-config-eviction.test.ts tests/clients/config-resolve.test.ts tests/clients/config-golden-layouts.test.ts tests/clients/lens-config.test.ts tests/clients/project-lens-config.test.ts --configLoader runner --cache=false",
+      "cwd": "pi-lens",
+      "result": "passed",
+      "summary": "12 suites, 290/290; normal JS freshness setup enabled",
+      "log": ".remediation-831/final-tests.log"
+    },
+    {
+      "command": "node_modules/.bin/oxfmt --threads=4 --check clients/lean-context.ts clients/config-resolve.ts clients/lsp/config.ts clients/dispatch/runners/cpp-check.ts tests/clients/dispatch/runners/cpp-check-review831.test.ts",
+      "cwd": "pi-lens",
+      "result": "passed",
+      "summary": "Five remediation TS files formatted",
+      "log": ".remediation-831/final-format.log"
+    }
+  ],
+  "logPathsRelativeTo": "Each entry cwd worktree"
+}

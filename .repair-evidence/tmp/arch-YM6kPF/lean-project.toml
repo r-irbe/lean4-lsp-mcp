@@ -1,0 +1,13 @@
+
+[workspace]
+packages_dir = "packages"
+[architecture]
+monolith_module = "Mono"
+forbid_monolith_in_subpackages = true
+[architecture.tiers]
+tier_0 = ["Base"]
+tier_1 = ["Top"]
+[numeric_discipline]
+forbid_float_types = ["Float"]
+severity = "warning"
+scope = "subpackages"

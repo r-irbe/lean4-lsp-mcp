@@ -1,0 +1,1580 @@
+diff --git a/clients/config-resolve.ts b/clients/config-resolve.ts
+index 28ab1750a..a4de28419 100644
+--- a/clients/config-resolve.ts
++++ b/clients/config-resolve.ts
+@@ -96,6 +96,11 @@ import {
+ 	type SourceTier,
+ } from "./config-core/provenance.js";
+ import { PI_LENS_CONFIG_SCHEMA } from "./config-schema.js";
++import {
++	isLeanContextContribution,
++	LEAN_CONTEXT_KEYS,
++	type LeanContextKey,
++} from "./lean-context.js";
+ import {
+ 	type IgnoredConfigSubsystem,
+ 	normalizeParseErrorReason,
+@@ -189,7 +194,15 @@ export interface ResolvePiLensConfigOptions {
+ 	readonly onReadError?: (failure: ConfigReadFailure) => void;
+ }
+ 
++export interface LeanContextRejection {
++	readonly tier: SourceTier;
++	readonly file?: string;
++	readonly key?: LeanContextKey;
++}
++
+ export interface PiLensConfigResolution {
++	/** Bounded effective rejection provenance, computed before lossy normalization. */
++	readonly leanContextRejection?: LeanContextRejection;
+ 	/** The merged configuration. */
+ 	readonly value: Record<string, unknown>;
+ 	readonly provenance: ReadonlyMap<string, Provenance>;
+@@ -398,12 +411,14 @@ export function resolvePiLensConfig(
+ ): PiLensConfigResolution {
+ 	const documents = collectPiLensConfigDocuments(options);
+ 	const sources = configSources(documents);
++	const leanContextRejection = effectiveLeanContextRejection(sources);
+ 	const resolution = resolveConfig<Record<string, unknown>>({
+ 		sources,
+ 		schema: PI_LENS_CONFIG_SCHEMA,
+ 	});
+ 	return {
+ 		value: resolution.resolved.value ?? {},
++		leanContextRejection,
+ 		provenance: resolution.resolved.provenance,
+ 		records: finalizeRecords(
+ 			[
+@@ -623,6 +638,50 @@ function assignRaw(
+  * half-migrated the file it was written in is the defect this whole change
+  * exists to remove.
+  */
++// At most three rejection entries; never retain contribution values. A bad
++// contribution is atomic: every field it supplies stays unavailable until a
++// higher valid contribution explicitly replaces it. A bad whole object taints
++// all three axes, so a complete valid higher context can recover.
++function effectiveLeanContextRejection(
++	sources: readonly RawConfigSource[],
++): LeanContextRejection | undefined {
++	const object = (value: unknown): Record<string, unknown> | undefined =>
++		value !== null && typeof value === "object" && !Array.isArray(value)
++			? (value as Record<string, unknown>)
++			: undefined;
++	const rejected = new Map<LeanContextKey, LeanContextRejection>();
++	const ordered = [...sources].sort(
++		(a, b) => SOURCE_TIERS.indexOf(a.tier) - SOURCE_TIERS.indexOf(b.tier),
++	);
++	for (const source of ordered) {
++		const lean = object(
++			object(object(object(source.value)?.lsp)?.serverOverrides)?.lean,
++		);
++		if (!lean || !Object.hasOwn(lean, "leanContext")) continue;
++		const contribution = lean.leanContext;
++		const fields = object(contribution);
++		const known =
++			fields &&
++			Object.keys(fields).every((key) =>
++				(LEAN_CONTEXT_KEYS as readonly string[]).includes(key),
++			);
++		const affected = known
++			? LEAN_CONTEXT_KEYS.filter((key) => Object.hasOwn(fields, key))
++			: LEAN_CONTEXT_KEYS;
++		if (isLeanContextContribution(contribution)) {
++			for (const key of affected) rejected.delete(key);
++		} else {
++			for (const key of affected)
++				rejected.set(key, {
++					tier: source.tier,
++					file: source.file,
++					key: known && affected.length === 1 ? key : undefined,
++				});
++		}
++	}
++	return rejected.values().next().value;
++}
++
+ function configSources(
+ 	documents: readonly ConfigDocument[],
+ ): RawConfigSource[] {
+diff --git a/clients/config-schema.ts b/clients/config-schema.ts
+index 327dd42bd..8af30ef91 100644
+--- a/clients/config-schema.ts
++++ b/clients/config-schema.ts
+@@ -60,6 +60,7 @@ import {
+ 	PROJECT_NON_FLAG_CONFIG_SECTIONS,
+ } from "./lens-flag-registry.js";
+ import { LENS_TOOL_NAMES } from "./tool-config.js";
++import { LEAN_CONTEXT_CONFIG_SCHEMA } from "./lean-context.js";
+ 
+ /** The JSON Schema dialect the published artifact declares. */
+ const CONFIG_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
+@@ -222,6 +223,7 @@ function lspServerOverrideNode(): ConfigSchemaNode {
+ 		additionalProperties: true,
+ 		[STABILITY_TIER_KEY]: "experimental",
+ 		properties: {
++			leanContext: LEAN_CONTEXT_CONFIG_SCHEMA,
+ 			command: { [STABILITY_TIER_KEY]: "experimental" },
+ 			env: {
+ 				type: "object",
+diff --git a/clients/dispatch/runners/cpp-check.ts b/clients/dispatch/runners/cpp-check.ts
+index 162c6f1c4..130a248c6 100644
+--- a/clients/dispatch/runners/cpp-check.ts
++++ b/clients/dispatch/runners/cpp-check.ts
+@@ -4,6 +4,9 @@ import { pathsEqual } from "../../path-utils.js";
+ import { safeSpawnAsync } from "../../safe-spawn.js";
+ import { probeToolAsync } from "../../tool-probe.js";
+ import { resolveRunnerCwd } from "../../tool-cwd.js";
++import { getServerInitOverride } from "../../lsp/config.js";
++import { resolveLeanIncludeFlags } from "../../lean-context.js";
++import { incrementDegradationCount } from "../../degradation-ledger.js";
+ import { PRIORITY } from "../priorities.js";
+ import type {
+ 	Diagnostic,
+@@ -217,6 +220,29 @@ function parseMsvcOutput(
+ 	return diagnostics;
+ }
+ 
++function beginsWithLeanRuntimeInclude(content: string): boolean {
++	// C splices backslash-newline before recognizing comments/directives. Only
++	// the generated header's literal logical directive is supported, not macros.
++	const logical = content.replace(/\\\r?\n/g, "");
++	const trivia = /[ \t\v\f\r\n]+|\/\/[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\//y;
++	let offset = 0;
++	while (trivia.exec(logical)) offset = trivia.lastIndex;
++	const include =
++		/^#[ \t\v\f]*include[ \t\v\f]*(?:<lean\/lean\.h>|"lean\/lean\.h")/.exec(
++			logical.slice(offset),
++		);
++	if (!include) return false;
++	let end = offset + include[0].length;
++	const trailing = /[ \t\v\f]+|\/\*[^\r\n]*?\*\//y;
++	trailing.lastIndex = end;
++	while (trailing.exec(logical)) end = trailing.lastIndex;
++	return (
++		end === logical.length ||
++		/[\r\n]/.test(logical[end]) ||
++		logical.startsWith("//", end)
++	);
++}
++
+ const cppCheckRunner: RunnerDefinition = {
+ 	id: "cpp-check",
+ 	appliesTo: ["cxx"],
+@@ -226,15 +252,79 @@ const cppCheckRunner: RunnerDefinition = {
+ 	async run(ctx: DispatchContext): Promise<RunnerResult> {
+ 		const cwd = resolveRunnerCwd(ctx, "cpp-check");
+ 		const absPath = path.resolve(cwd, ctx.filePath);
++		let content = ctx.facts.getFileFact<string | null>(
++			ctx.filePath,
++			"file.content",
++		);
++		if (content === undefined) {
++			try {
++				content = fs.readFileSync(absPath, "utf8");
++			} catch {
++				content = "";
++			} // Preserve the ordinary compiler's unreadable-file verdict.
++		}
++		let leanIncludeFlags: string[] = [];
++		if (beginsWithLeanRuntimeInclude(content ?? "")) {
++			try {
++				const override = getServerInitOverride("lean", absPath);
++				if (override?.leanContextUnavailable)
++					throw new Error(override.leanContextUnavailable);
++				if (!override?.leanContext)
++					throw new Error(
++						"environment_unavailable: generated Lean C requires an admitted lsp.serverOverrides.lean.leanContext for matching runtime headers",
++					);
++				leanIncludeFlags = await resolveLeanIncludeFlags(
++					override.leanContext,
++					cwd,
++					safeSpawnAsync,
++				);
++			} catch (error) {
++				const message =
++					error instanceof Error
++						? error.message
++						: "environment_unavailable: cannot resolve the admitted Lean runtime headers";
++				incrementDegradationCount({
++					kind: "runner-empty-result",
++					subject: "cpp-check",
++					reason: message,
++					metadata: { mode: "lean-context-unavailable" },
++				});
++				return {
++					status: "failed",
++					failureKind: "unavailable",
++					failureMessage: message,
++					semantic: "warning",
++					diagnostics: [
++						{
++							id: "cpp-check-environment-unavailable",
++							filePath: ctx.filePath,
++							tool: "cpp-check",
++							rule: "environment-unavailable",
++							severity: "warning",
++							semantic: "warning",
++							message,
++						},
++					],
++				};
++			}
++		}
+ 		const compiler = await resolveCompiler(absPath, cwd);
+ 		if (!compiler) {
+ 			return { status: "skipped", diagnostics: [], semantic: "none" };
+ 		}
+ 
+-		const result = await safeSpawnAsync(compiler.command, compiler.args, {
+-			cwd,
+-			timeout: 30000,
+-		});
++		const includeArgs =
++			compiler.flavor === "msvc"
++				? leanIncludeFlags.map((flag) => `/I${flag.slice(2)}`)
++				: leanIncludeFlags;
++		const result = await safeSpawnAsync(
++			compiler.command,
++			[...includeArgs, ...compiler.args],
++			{
++				cwd,
++				timeout: 30000,
++			},
++		);
+ 		const raw = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim();
+ 		const parsed = parseToolRun(
+ 			"cpp-check",
+diff --git a/clients/lsp/config.ts b/clients/lsp/config.ts
+index 774e51957..f5d83cb24 100644
+--- a/clients/lsp/config.ts
++++ b/clients/lsp/config.ts
+@@ -102,6 +102,13 @@ import {
+ 	type Provenance,
+ } from "../config-core/provenance.js";
+ import { resolveToolCwd } from "../tool-cwd.js";
++import { safeSpawnAsync } from "../safe-spawn.js";
++import {
++	leanContextEnv,
++	validateLeanContext,
++	verifyLeanContext,
++	type LeanContext,
++} from "../lean-context.js";
+ import { logSessionStart } from "../sessionstart-logger.js";
+ import { launchLSP } from "./launch.js";
+ import {
+@@ -114,6 +121,8 @@ import {
+ 	LSP_SERVERS,
+ 	resetLSPCaseSensitivityState,
+ 	resolveLspServerCwd,
++	isLeanWorkspaceLocked,
++	shouldUseLeanAnalyzerLsp,
+ 	type LSPServerInfo,
+ 	type LspRootFallback,
+ } from "./server.js";
+@@ -156,6 +165,10 @@ export interface CustomServerConfig {
+ export interface ServerInitOverride {
+ 	command?: string | string[];
+ 	env?: Record<string, string>;
++	/** Experimental exact Lean compiler context; executable trust admission applies. */
++	leanContext?: LeanContext;
++	/** Registry-owned refusal; never admitted from a config document. */
++	leanContextUnavailable?: string;
+ 	/**
+ 	 * Deep-merged onto the server's built-in initializationOptions defaults.
+ 	 * User values win on key conflicts at every nesting level.
+@@ -177,6 +190,9 @@ export interface LSPConfig {
+ 	warmFiles?: string[];
+ 	/** Non-enumerable source map attached by loadLSPConfig. */
+ 	readonly __provenance?: ProvenanceMap;
++	/** Presence only, retained when schema rejection removes a requested context. */
++	readonly __leanContextRequested?: boolean;
++	readonly __leanContextRejection?: import("../config-resolve.js").LeanContextRejection;
+ }
+ 
+ /**
+@@ -487,6 +503,18 @@ export async function loadLSPConfig(
+ 	// resolution's records and the covers records report here, once, together.
+ 	const coversProblems = newCoversClaimProblems();
+ 	const config = lspConfigOf(resolution.value, coversProblems);
++	Object.defineProperty(config, "__leanContextRejection", {
++		value: resolution.leanContextRejection,
++		enumerable: false,
++	});
++	Object.defineProperty(config, "__leanContextRequested", {
++		value: resolution.documents.some((document) => {
++			const section = lspSectionOf(asRecord(document.value) ?? {});
++			const lean = asRecord(asRecord(section.serverOverrides)?.lean);
++			return lean !== undefined && Object.hasOwn(lean, "leanContext");
++		}),
++		enumerable: false,
++	});
+ 	// Preserve the source map for the registry compiler without changing the
+ 	// enumerable loader projection consumed by existing callers.
+ 	Object.defineProperty(config, "__provenance", {
+@@ -1003,12 +1031,64 @@ export function compileLspRegistry(
+ 	}
+ 
+ 	const serverOverrides = new Map<string, ServerInitOverride>();
++	if (config.__leanContextRejection) {
++		const source = config.__leanContextRejection;
++		const reason = `environment_unavailable: malformed leanContext contribution in ${source.file ?? source.tier} at /lsp/serverOverrides/lean/leanContext${source.key ? `/${source.key}` : ""}; correct the contribution or explicitly override it with valid higher-priority fields`;
++		serverOverrides.set("lean", { leanContextUnavailable: reason });
++		recordDegradationOnce({
++			kind: "lsp-registry-decision",
++			subject: "lean:leanContext:contribution",
++			reason,
++		});
++	} else if (
++		config.__leanContextRequested &&
++		config.serverOverrides?.lean?.leanContext === undefined
++	) {
++		serverOverrides.set("lean", {
++			leanContextUnavailable:
++				"environment_unavailable: explicitly requested leanContext was rejected by the configuration schema",
++		});
++	}
+ 	if (config.serverOverrides) {
+ 		for (const [id, entry] of Object.entries(config.serverOverrides)) {
+ 			if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+ 				const initOpts = (entry as Record<string, unknown>)
+ 					.initializationOptions;
+ 				const command = (entry as ServerInitOverride).command;
++				const requestedContext =
++					id === "lean" ? (entry as ServerInitOverride).leanContext : undefined;
++				let leanContext: LeanContext | undefined;
++				let leanContextUnavailable =
++					serverOverrides.get(id)?.leanContextUnavailable;
++				if (requestedContext !== undefined && !leanContextUnavailable) {
++					const pointer = `/lsp/serverOverrides/${id}/leanContext`;
++					const sources = [
++						pointer,
++						...["compilerPath", "targetVersion", "moduleRoots"].map(
++							(key) => `${pointer}/${key}`,
++						),
++					].map((key) => sourceFor(provenance, key));
++					const denied = sources.find(
++						(source) => !executableAllowed(source, trust),
++					);
++					if (denied) {
++						registryDecision(id, "leanContext", denied, trust, false);
++						leanContextUnavailable =
++							"environment_unavailable: project leanContext requires pi project trust";
++					} else {
++						try {
++							leanContext = validateLeanContext(requestedContext);
++						} catch {
++							leanContextUnavailable =
++								"environment_unavailable: invalid leanContext; admit existing exact compilerPath, targetVersion and moduleRoots";
++							recordDegradationOnce({
++								kind: "lsp-registry-decision",
++								subject: "lean:leanContext:invalid",
++								reason: leanContextUnavailable,
++							});
++						}
++					}
++				}
+ 				const commandSource = sourceFor(
+ 					provenance,
+ 					`/lsp/serverOverrides/${id}/command`,
+@@ -1040,6 +1120,8 @@ export function compileLspRegistry(
+ 					overrideInitAllowed,
+ 				);
+ 				if (
++					requestedContext !== undefined ||
++					leanContextUnavailable !== undefined ||
+ 					command !== undefined ||
+ 					(entry as ServerInitOverride).env !== undefined ||
+ 					(initOpts !== undefined &&
+@@ -1048,6 +1130,8 @@ export function compileLspRegistry(
+ 						!Array.isArray(initOpts))
+ 				) {
+ 					serverOverrides.set(id, {
++						...(leanContext ? { leanContext } : {}),
++						...(leanContextUnavailable ? { leanContextUnavailable } : {}),
+ 						...(overrideInitAllowed && initOpts !== undefined
+ 							? { initializationOptions: initOpts as Record<string, unknown> }
+ 							: {}),
+@@ -1063,6 +1147,33 @@ export function compileLspRegistry(
+ 
+ 	const overriddenBuiltins = LSP_SERVERS.map((server) => {
+ 		const override = serverOverrides.get(server.id);
++		if (
++			server.id === "lean" &&
++			(override?.leanContext || override?.leanContextUnavailable)
++		) {
++			return {
++				...server,
++				async spawn(root: string) {
++					if (override.leanContextUnavailable)
++						throw new Error(override.leanContextUnavailable);
++					if (isLeanWorkspaceLocked(root) || shouldUseLeanAnalyzerLsp(root))
++						throw new Error(
++							"environment_unavailable: exact leanContext cannot bypass analyzer mode or a workspace build lock",
++						);
++					if (override.command || override.env)
++						throw new Error(
++							"environment_unavailable: leanContext cannot be combined with command or env overrides",
++						);
++					const context = override.leanContext!;
++					await verifyLeanContext(context, root, safeSpawnAsync);
++					const proc = await launchLSP(context.compilerPath, ["--server"], {
++						cwd: root,
++						env: leanContextEnv(context),
++					});
++					return { process: proc, source: "direct" as const };
++				},
++			};
++		}
+ 		if (!override?.command) return { ...server };
+ 		const argv = Array.isArray(override.command)
+ 			? override.command
+diff --git a/docs/configuration.md b/docs/configuration.md
+index 4d8cb085e..d0b7f3a94 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -195,6 +195,32 @@ while it exists; with neither file present, the canonical default path is used.
+ See also the [environment-variable reference](environment-variables.md#config-location)
+ and [settings overview](settings.md#the-three-ways-to-configure-pi-lens).
+ 
++### Experimental exact Lean compiler context
++
++An operator can admit a pre-installed Lean compiler through the existing LSP override owner:
++
++```json
++{
++  "lsp": {
++    "serverOverrides": {
++      "lean": {
++        "leanContext": {
++          "compilerPath": "/absolute/installed/toolchain/bin/lean",
++          "targetVersion": "4.35.0",
++          "moduleRoots": ["/absolute/admitted/modules"]
++        }
++      }
++    }
++  }
++}
++```
++
++This field is **experimental** and host-admitted executable input. Project-tier values (including a project override of one field in a global context) require the existing pi project-trust decision; an untrusted or unknown project cannot inject a compiler or module path. The context accepts only the three documented fields, no command, args, or environment. Compiler and module directories must exist. Compiler paths whose realpath differs from their normalized absolute spelling (including executable or parent-directory symlinks) are unsupported; admit a direct installed `lean` binary rather than silently changing argv0-dependent shim semantics. Not all elan launcher paths are supported. Module roots replace inherited `LEAN_PATH`, never append global includes; `[]` admits no extra module roots. An exact bounded version probe precedes launching `lean --server`. Wrong/missing context is `environment_unavailable`, not proof that the source fails under the requested compiler. Raw context contributions are validated before normalization can drop bad leaves or array members. Valid partial tiers still merge. A malformed contribution is atomic: its supplied fields stay unavailable until explicitly replaced by valid higher-priority contributions; a malformed whole context requires all three axes to be replaced. Thus invalid effective project input cannot fall back to global context A, while a complete valid higher context can recover a lower malformed one. Refusals name the source location without retaining config values. An explicitly rejected context does not fall back to ambient Lake. Do not combine this context with `command` or `env` overrides.
++
++The built-in Lean server retains `requiresProjectRoot`, `executesProjectCode`, root ceilings, and analyzer/build-lock routing. Exact context does not enable markerless LSP projects or bypass an active analyzer/lock; those remain unavailable under this mode. Reload the project/server after changing configuration: this patch does not add live config/session reconfiguration.
++
++The `cpp-check` fallback uses this same admitted context only for generated-style Lean C whose first non-comment directive is a paired literal `#include <lean/lean.h>` or `#include "lean/lean.h"` (as emitted by Lean). Recognition splices backslash-LF/CRLF before comments and accepts a complete logical directive, not a newline between `#` and `include`, mismatched header delimiters, or trailing junk. It is not a general preprocessor. Nonmatching or unreadable input remains on the ordinary native-compiler path; the real content provider's `null` sentinel does not cause a scanner exception. It probes that compiler's prefix per check, requires the matching runtime header, and supplies only that include directory to the selected C compiler (`-I` or MSVC `/I`). No compile database, global include defaults, or `leanc` build is synthesized. Without admitted headers it returns actionable `unavailable` evidence; with them, ordinary compiler errors remain diagnostics. This is syntax-check context, not proof of full target native-build/ABI compatibility.
++
+ ### One exception: `lsp.disabledServers` is a denial, not a value
+ 
+ Ordinary settings are last-tier-wins. A **denial** is not, because the tier
+diff --git a/docs/schema/pi-lens-config-v1.json b/docs/schema/pi-lens-config-v1.json
+index 23deb7e81..f03f8632d 100644
+--- a/docs/schema/pi-lens-config-v1.json
++++ b/docs/schema/pi-lens-config-v1.json
+@@ -99,6 +99,35 @@
+             "additionalProperties": true,
+             "x-stability": "experimental",
+             "properties": {
++              "leanContext": {
++                "type": "object",
++                "additionalProperties": false,
++                "x-stability": "experimental",
++                "properties": {
++                  "compilerPath": {
++                    "type": "string",
++                    "x-stability": "experimental"
++                  },
++                  "targetVersion": {
++                    "type": "string",
++                    "x-stability": "experimental"
++                  },
++                  "moduleRoots": {
++                    "type": "array",
++                    "maxItems": 32,
++                    "items": {
++                      "type": "string",
++                      "x-stability": "experimental"
++                    },
++                    "x-stability": "experimental"
++                  }
++                },
++                "required": [
++                  "compilerPath",
++                  "targetVersion",
++                  "moduleRoots"
++                ]
++              },
+               "command": { "x-stability": "experimental" },
+               "env": {
+                 "type": "object",
+diff --git a/tests/clients/lsp/lean-server.test.ts b/tests/clients/lsp/lean-server.test.ts
+index b00312579..b54310ba6 100644
+--- a/tests/clients/lsp/lean-server.test.ts
++++ b/tests/clients/lsp/lean-server.test.ts
+@@ -3,13 +3,33 @@ import * as os from "node:os";
+ import * as path from "node:path";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ 
+-const { launchLSP } = vi.hoisted(() => ({ launchLSP: vi.fn() }));
++const { launchLSP, safeSpawnAsync } = vi.hoisted(() => ({
++	launchLSP: vi.fn(),
++	safeSpawnAsync: vi.fn(),
++}));
+ vi.mock("../../../clients/lsp/launch.js", async (importOriginal) => ({
+ 	...(await importOriginal<typeof import("../../../clients/lsp/launch.js")>()),
+ 	launchLSP,
+ }));
+ 
+-import { isLeanWorkspaceLocked, LeanServer, LSP_SERVERS } from "../../../clients/lsp/server.js";
++vi.mock("../../../clients/safe-spawn.js", async (importOriginal) => ({
++	...(await importOriginal<typeof import("../../../clients/safe-spawn.js")>()),
++	safeSpawnAsync,
++}));
++
++import {
++	compileLspRegistry,
++	loadLSPConfig,
++} from "../../../clients/lsp/config.js";
++import {
++	resetProjectTrust,
++	setProjectTrustState,
++} from "../../../clients/project-trust.js";
++import {
++	isLeanWorkspaceLocked,
++	LeanServer,
++	LSP_SERVERS,
++} from "../../../clients/lsp/server.js";
+ import { removeTempDirSync } from "../test-utils.js";
+ 
+ const dirs: string[] = [];
+@@ -17,6 +37,9 @@ const fakeProcess = { kill: vi.fn() } as never;
+ 
+ afterEach(() => {
+ 	launchLSP.mockReset();
++	safeSpawnAsync.mockReset();
++	resetProjectTrust();
++	vi.unstubAllEnvs();
+ 	for (const dir of dirs.splice(0)) removeTempDirSync(dir);
+ });
+ 
+@@ -49,6 +72,192 @@ describe("Lean Lake LSP server", () => {
+ 		).toBe(true);
+ 	});
+ 
++	// Regression: explicit 4.35/4.36 requests previously launched ambient Lake.
++	it("loads a trusted typed Lean context into the registered producer without global module roots", async () => {
++		const root = fs.mkdtempSync(
++			path.join(os.tmpdir(), "pi-lens-lean-lsp-context-"),
++		);
++		dirs.push(root);
++		fs.writeFileSync(path.join(root, "lean-toolchain"), "fixture pin\n");
++		const compilerPath = path.join(root, "lean");
++		fs.writeFileSync(compilerPath, "fixture", { mode: 0o755 });
++		const context = {
++			compilerPath,
++			targetVersion: "4.35.0",
++			moduleRoots: [root],
++		};
++		fs.writeFileSync(
++			path.join(root, ".pi-lens.json"),
++			JSON.stringify({
++				lsp: { serverOverrides: { lean: { leanContext: context } } },
++			}),
++		);
++		vi.stubEnv("LEAN_PATH", "/foreign-global-modules");
++		setProjectTrustState("trusted");
++		safeSpawnAsync.mockResolvedValue({
++			status: 0,
++			stdout: "Lean (version 4.35.0, fixture)",
++			stderr: "",
++		});
++		launchLSP.mockResolvedValue(fakeProcess);
++		const config = await loadLSPConfig(root);
++		const server = compileLspRegistry(
++			config,
++			config.__provenance,
++		).registeredServers.find((entry) => entry.id === "lean")!;
++		expect(server.requiresProjectRoot).toBe(true);
++		expect(server.executesProjectCode).toBe(LeanServer.executesProjectCode);
++		await server.spawn(root);
++		expect(launchLSP).toHaveBeenCalledWith(
++			compilerPath,
++			["--server"],
++			expect.objectContaining({
++				cwd: root,
++				env: expect.objectContaining({ LEAN_PATH: root }),
++			}),
++		);
++		expect(JSON.stringify(launchLSP.mock.calls)).not.toContain(
++			"foreign-global-modules",
++		);
++		safeSpawnAsync.mockResolvedValue({
++			status: 0,
++			stdout: "Lean (version 4.33.1, fixture)",
++			stderr: "",
++		});
++		await expect(server.spawn(root)).rejects.toThrow(
++			/environment_unavailable.*4\.35\.0.*4\.33\.1/,
++		);
++		expect(launchLSP).toHaveBeenCalledTimes(1);
++		safeSpawnAsync.mockResolvedValue({
++			status: 0,
++			stdout: "Lean (version 4.35.0, fixture)",
++			stderr: "",
++		});
++		fs.writeFileSync(path.join(root, "lake.lock"), "fixture");
++		await expect(server.spawn(root)).rejects.toThrow(
++			/environment_unavailable.*lock/,
++		);
++		expect(launchLSP).toHaveBeenCalledTimes(1);
++	});
++
++	it("does not fall back to ambient Lake when the schema rejects an explicitly requested context", async () => {
++		const root = fs.mkdtempSync(
++			path.join(os.tmpdir(), "pi-lens-lean-lsp-invalid-context-"),
++		);
++		dirs.push(root);
++		fs.writeFileSync(
++			path.join(root, ".pi-lens.json"),
++			JSON.stringify({
++				lsp: { serverOverrides: { lean: { leanContext: 42 } } },
++			}),
++		);
++		setProjectTrustState("trusted");
++		const config = await loadLSPConfig(root);
++		const registry = compileLspRegistry(config, config.__provenance);
++		await expect(
++			registry.registeredServers
++				.find((entry) => entry.id === "lean")!
++				.spawn(root),
++		).rejects.toThrow(/environment_unavailable.*leanContext/);
++		expect(launchLSP).not.toHaveBeenCalled();
++	});
++
++	it("checks mixed global compiler and project module-root provenance before admitting context", async () => {
++		const root = fs.mkdtempSync(
++			path.join(os.tmpdir(), "pi-lens-lean-lsp-mixed-context-"),
++		);
++		const globalDir = fs.mkdtempSync(
++			path.join(os.tmpdir(), "pi-lens-lean-lsp-global-context-"),
++		);
++		dirs.push(root, globalDir);
++		const compilerPath = path.join(globalDir, "lean");
++		fs.writeFileSync(compilerPath, "fixture", { mode: 0o755 });
++		vi.stubEnv("PI_LENS_HOME", globalDir);
++		fs.writeFileSync(
++			path.join(globalDir, "config.json"),
++			JSON.stringify({
++				lsp: {
++					serverOverrides: {
++						lean: {
++							leanContext: {
++								compilerPath,
++								targetVersion: "4.35.0",
++								moduleRoots: [globalDir],
++							},
++						},
++					},
++				},
++			}),
++		);
++		fs.writeFileSync(
++			path.join(root, ".pi-lens.json"),
++			JSON.stringify({
++				lsp: {
++					serverOverrides: { lean: { leanContext: { moduleRoots: [root] } } },
++				},
++			}),
++		);
++		setProjectTrustState("untrusted");
++		safeSpawnAsync.mockResolvedValue({
++			status: 0,
++			stdout: "Lean (version 4.35.0, fixture)",
++			stderr: "",
++		});
++		const config = await loadLSPConfig(root);
++		const registry = compileLspRegistry(config, config.__provenance);
++		await expect(
++			registry.registeredServers
++				.find((entry) => entry.id === "lean")!
++				.spawn(root),
++		).rejects.toThrow(/environment_unavailable.*trust/);
++		expect(launchLSP).not.toHaveBeenCalled();
++		expect(safeSpawnAsync).not.toHaveBeenCalled();
++	});
++
++	it("refuses project Lean context under untrusted or unknown pi trust without falling back to ambient Lake", async () => {
++		const root = fs.mkdtempSync(
++			path.join(os.tmpdir(), "pi-lens-lean-lsp-context-trust-"),
++		);
++		dirs.push(root);
++		const compilerPath = path.join(root, "lean");
++		fs.writeFileSync(compilerPath, "fixture", { mode: 0o755 });
++		fs.writeFileSync(
++			path.join(root, ".pi-lens.json"),
++			JSON.stringify({
++				lsp: {
++					serverOverrides: {
++						lean: {
++							leanContext: {
++								compilerPath,
++								targetVersion: "4.35.0",
++								moduleRoots: [root],
++							},
++						},
++					},
++				},
++			}),
++		);
++		safeSpawnAsync.mockResolvedValue({
++			status: 0,
++			stdout: "Lean (version 4.35.0, fixture)",
++			stderr: "",
++		});
++		for (const state of ["untrusted", "unknown"] as const) {
++			setProjectTrustState(state);
++			const config = await loadLSPConfig(root);
++			const registry = compileLspRegistry(config, config.__provenance);
++			const server = registry.registeredServers.find(
++				(entry) => entry.id === "lean",
++			)!;
++			await expect(server.spawn(root)).rejects.toThrow(
++				/environment_unavailable.*trust/,
++			);
++			expect(registry.serverOverrides.get("lean")?.leanContext).toBeUndefined();
++		}
++		expect(launchLSP).not.toHaveBeenCalled();
++		expect(safeSpawnAsync).not.toHaveBeenCalled();
++	});
++
+ 	it("detects all 4 workspace lock paths + ancestor .lake/build/.lake.lock and switches to lock-safe Mode A without executing project code", () => {
+ 		const outer = fs.mkdtempSync(path.join(os.tmpdir(), "pi-lens-lean-lock-"));
+ 		dirs.push(outer);
+diff --git a/.changelog/fix-lean-explicit-context.md b/.changelog/fix-lean-explicit-context.md
+new file mode 100644
+index 000000000..7d3d0783f
+--- /dev/null
++++ b/.changelog/fix-lean-explicit-context.md
+@@ -0,0 +1,6 @@
++---
++section: Fixed
++audience: user
++---
++
++- **Explicit Lean compiler context** — Add an experimental, trust-gated `lsp.serverOverrides.lean.leanContext` for an installed exact-version compiler and admitted module roots. Lean LSP and generated-style Lean C checks refuse missing or mismatched environments instead of certifying a different ambient toolchain; ordinary C errors remain diagnostics and analyzer/build-lock restrictions still apply.
+diff --git a/.changelog/fix-review831-context-admission.md b/.changelog/fix-review831-context-admission.md
+new file mode 100644
+index 000000000..1753d46a6
+--- /dev/null
++++ b/.changelog/fix-review831-context-admission.md
+@@ -0,0 +1,6 @@
++---
++section: Fixed
++audience: user
++---
++
++- **Lean context contribution integrity** — Reject effective malformed context contributions before normalization can substitute lower-tier compiler settings, while preserving valid partial merges and explicit higher-tier recovery. Generated-C checks preserve native diagnostics for unreadable inputs and malformed/commented includes; compiler symlink indirection is explicitly unsupported rather than silently changing launcher identity.
+diff --git a/clients/lean-context.ts b/clients/lean-context.ts
+new file mode 100644
+index 000000000..701650573
+--- /dev/null
++++ b/clients/lean-context.ts
+@@ -0,0 +1,173 @@
++import * as fs from "node:fs";
++import * as path from "node:path";
++import { STABILITY_TIER_KEY } from "./config-diagnostic-codes.js";
++import type { safeSpawnAsync } from "./safe-spawn.js";
++
++/** Host-admitted exact compiler context, never arbitrary command or env input. */
++export interface LeanContext {
++	readonly compilerPath: string;
++	readonly targetVersion: string;
++	readonly moduleRoots: readonly string[];
++}
++
++export const LEAN_CONTEXT_CONFIG_SCHEMA = {
++	type: "object",
++	additionalProperties: false,
++	[STABILITY_TIER_KEY]: "experimental",
++	properties: {
++		compilerPath: { type: "string", [STABILITY_TIER_KEY]: "experimental" },
++		targetVersion: { type: "string", [STABILITY_TIER_KEY]: "experimental" },
++		moduleRoots: {
++			type: "array",
++			maxItems: 32,
++			items: { type: "string", [STABILITY_TIER_KEY]: "experimental" },
++			[STABILITY_TIER_KEY]: "experimental",
++		},
++	},
++	required: ["compilerPath", "targetVersion", "moduleRoots"],
++} as const;
++
++export const LEAN_CONTEXT_KEYS = [
++	"compilerPath",
++	"targetVersion",
++	"moduleRoots",
++] as const;
++export type LeanContextKey = (typeof LEAN_CONTEXT_KEYS)[number];
++
++/** Structural, partial-tier validation before normalization may drop bad leaves. */
++export function isLeanContextContribution(
++	value: unknown,
++): value is Partial<LeanContext> {
++	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
++	const record = value as Record<string, unknown>;
++	const absolutePath = (input: unknown): input is string =>
++		typeof input === "string" &&
++		input.length <= 4096 &&
++		!/[\0\r\n]/.test(input) &&
++		path.isAbsolute(input);
++	return (
++		Object.keys(record).every((key) =>
++			(LEAN_CONTEXT_KEYS as readonly string[]).includes(key),
++		) &&
++		(!Object.hasOwn(record, "compilerPath") ||
++			(absolutePath(record.compilerPath) &&
++				/^lean(?:\.exe)?$/i.test(path.basename(record.compilerPath)))) &&
++		(!Object.hasOwn(record, "targetVersion") ||
++			(typeof record.targetVersion === "string" &&
++				record.targetVersion.length <= 64 &&
++				/^4\.\d+\.\d+(?:-[a-z]+\d+)?$/.test(record.targetVersion))) &&
++		(!Object.hasOwn(record, "moduleRoots") ||
++			(Array.isArray(record.moduleRoots) &&
++				record.moduleRoots.length <= 32 &&
++				record.moduleRoots.every(
++					(root) => absolutePath(root) && !root.includes(path.delimiter),
++				)))
++	);
++}
++
++export function validateLeanContext(value: unknown): LeanContext {
++	const unavailable = (): never => {
++		throw new Error(
++			"environment_unavailable: invalid leanContext; admit an installed absolute lean compilerPath, exact targetVersion and absolute moduleRoots only",
++		);
++	};
++	if (
++		!isLeanContextContribution(value) ||
++		!LEAN_CONTEXT_KEYS.every((key) => Object.hasOwn(value, key))
++	)
++		return unavailable();
++	const record = value as LeanContext;
++	try {
++		if (!fs.statSync(record.compilerPath).isFile()) return unavailable();
++		fs.accessSync(record.compilerPath, fs.constants.X_OK);
++		const compilerPath = fs.realpathSync(record.compilerPath);
++		if (compilerPath !== path.resolve(record.compilerPath))
++			throw new Error(
++				"environment_unavailable: compiler symlink paths unsupported; admit a direct installed lean binary without argv0-dependent indirection",
++			);
++		const moduleRoots = record.moduleRoots.map((root: string) => {
++			if (!fs.statSync(root).isDirectory()) return unavailable();
++			const resolved = fs.realpathSync(root);
++			if (resolved.includes(path.delimiter)) return unavailable();
++			return resolved;
++		});
++		return Object.freeze({
++			compilerPath,
++			targetVersion: record.targetVersion,
++			moduleRoots: Object.freeze(moduleRoots),
++		});
++	} catch (error) {
++		if (
++			error instanceof Error &&
++			error.message.startsWith("environment_unavailable:")
++		)
++			throw error;
++		return unavailable();
++	}
++}
++
++export function leanContextEnv(context: LeanContext): NodeJS.ProcessEnv {
++	// Explicit undefined survives the launcher's ambient-env merge and removes
++	// these selection variables from the actual child environment.
++	const env: NodeJS.ProcessEnv = {
++		...process.env,
++		LEAN_PATH: context.moduleRoots.join(path.delimiter),
++		LEAN_SYSROOT: undefined,
++		LEAN_SRC_PATH: undefined,
++		ELAN_TOOLCHAIN: undefined,
++	};
++	return env;
++}
++
++/** Probe only the admitted compiler; a mismatch is not a source diagnostic. */
++export async function verifyLeanContext(
++	context: LeanContext,
++	cwd: string,
++	probe: typeof safeSpawnAsync,
++): Promise<void> {
++	const result = await probe(context.compilerPath, ["--version"], {
++		cwd,
++		env: leanContextEnv(context),
++		timeout: 2000,
++		maxOutputBytes: 65536,
++	});
++	const observed = /\bversion\s+(4\.\d+\.\d+(?:-[a-z]+\d+)?)(?=[,\s)]|$)/.exec(
++		result.stdout,
++	)?.[1];
++	if (
++		result.error ||
++		result.status !== 0 ||
++		observed !== context.targetVersion
++	) {
++		throw new Error(
++			`environment_unavailable: declared Lean ${context.targetVersion}, observed ${observed || "unavailable"}; select the exact installed compiler before checking source`,
++		);
++	}
++}
++
++/** No cross-context cache: prefix and runtime header are checked per request. */
++export async function resolveLeanIncludeFlags(
++	context: LeanContext,
++	cwd: string,
++	probe: typeof safeSpawnAsync,
++): Promise<string[]> {
++	await verifyLeanContext(context, cwd, probe);
++	const result = await probe(context.compilerPath, ["--print-prefix"], {
++		cwd,
++		env: leanContextEnv(context),
++		timeout: 2000,
++		maxOutputBytes: 65536,
++	});
++	const prefix = result.stdout.trim();
++	if (
++		result.error ||
++		result.status !== 0 ||
++		!path.isAbsolute(prefix) ||
++		!fs.existsSync(path.join(prefix, "include", "lean", "lean.h"))
++	) {
++		throw new Error(
++			`environment_unavailable: Lean ${context.targetVersion} runtime header lean/lean.h unavailable; admit a complete matching installed toolchain`,
++		);
++	}
++	return [`-I${path.join(prefix, "include")}`];
++}
+diff --git a/tests/clients/dispatch/runners/cpp-check-lean-context.test.ts b/tests/clients/dispatch/runners/cpp-check-lean-context.test.ts
+new file mode 100644
+index 000000000..e74437d29
+--- /dev/null
++++ b/tests/clients/dispatch/runners/cpp-check-lean-context.test.ts
+@@ -0,0 +1,286 @@
++// Regression: generated Lean C fell back to clang without target runtime headers.
++// Only subprocesses are mocked; runner, registry and per-root config are real.
++import * as fs from "node:fs";
++import * as path from "node:path";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { makeRunnerCtx } from "../../../support/runner-ctx.js";
++import { setupTestEnvironment } from "../../test-utils.js";
++
++const { safeSpawnAsync } = vi.hoisted(() => ({ safeSpawnAsync: vi.fn() }));
++vi.mock("../../../../clients/safe-spawn.js", async (importOriginal) => ({
++	...(await importOriginal<
++		typeof import("../../../../clients/safe-spawn.js")
++	>()),
++	safeSpawnAsync,
++}));
++
++import runner from "../../../../clients/dispatch/runners/cpp-check.js";
++import {
++	compileLspRegistry,
++	resetLSPConfigStateForTests,
++} from "../../../../clients/lsp/config.js";
++import { setSessionRootConfig } from "../../../../clients/lsp/session-roots.js";
++import {
++	resetProjectTrust,
++	setProjectTrustState,
++} from "../../../../clients/project-trust.js";
++import {
++	flushLatencyLog,
++	getLatencyLogPath,
++} from "../../../../clients/latency-logger.js";
++import { resetDegradationLedger } from "../../../../clients/degradation-ledger.js";
++
++const envs: ReturnType<typeof setupTestEnvironment>[] = [];
++afterEach(() => {
++	resetLSPConfigStateForTests();
++	resetProjectTrust();
++	resetDegradationLedger();
++	vi.unstubAllEnvs();
++	safeSpawnAsync.mockReset();
++	for (const env of envs.splice(0)) env.cleanup();
++});
++function fixture() {
++	const env = setupTestEnvironment("pi-lens-cpp-check-lean-context-");
++	envs.push(env);
++	const filePath = path.join(env.tmpDir, "generated.c");
++	fs.writeFileSync(
++		filePath,
++		"#include <lean/lean.h>\nint main(void) { return nope; }\n",
++	);
++	return { root: env.tmpDir, filePath };
++}
++function context(root: string, targetVersion: string) {
++	const prefix = path.join(root, targetVersion);
++	fs.mkdirSync(path.join(prefix, "bin"), { recursive: true });
++	fs.mkdirSync(path.join(prefix, "include", "lean"), { recursive: true });
++	fs.writeFileSync(
++		path.join(prefix, "include", "lean", "lean.h"),
++		"/* fixture */",
++	);
++	const compilerPath = path.join(prefix, "bin", "lean");
++	fs.writeFileSync(compilerPath, "fixture", { mode: 0o755 });
++	return { compilerPath, targetVersion, moduleRoots: [root] };
++}
++function admit(root: string, leanContext: ReturnType<typeof context>) {
++	setProjectTrustState("trusted");
++	setSessionRootConfig(
++		root,
++		compileLspRegistry({ serverOverrides: { lean: { leanContext } } }),
++	);
++}
++
++describe("cpp-check scoped Lean runtime context", () => {
++	it("uses only the admitted A/B/A target includes and preserves genuine C errors", async () => {
++		const { root, filePath } = fixture();
++		const a = context(root, "4.35.0");
++		const b = context(root, "4.36.0-rc1");
++		safeSpawnAsync.mockImplementation(
++			async (command: string, args: string[]) => {
++				const ctx = [a, b].find((entry) => entry.compilerPath === command);
++				if (ctx)
++					return {
++						status: 0,
++						stdout:
++							args[0] === "--version"
++								? `Lean (version ${ctx.targetVersion}, fixture)`
++								: path.dirname(path.dirname(command)),
++						stderr: "",
++					};
++				if (args[0] === "--version")
++					return { status: 0, stdout: "clang version fixture", stderr: "" };
++				return {
++					status: 1,
++					stdout: "",
++					stderr: `${filePath}:2:25: error: use of undeclared identifier 'nope'`,
++				};
++			},
++		);
++		for (const selected of [a, b, a]) {
++			admit(root, selected);
++			const result = await runner.run(
++				makeRunnerCtx(filePath, root, { kind: "cxx" }),
++			);
++			expect(result.status).toBe("failed");
++			expect(result.diagnostics[0]?.message).toContain(
++				"undeclared identifier 'nope'",
++			);
++			expect(result.failureKind).toBe("blocking_diagnostics");
++			const compile = safeSpawnAsync.mock.calls
++				.filter((call) => call[1].includes("-fsyntax-only"))
++				.at(-1)!;
++			expect(compile[1]).toContain(
++				`-I${path.join(path.dirname(path.dirname(selected.compilerPath)), "include")}`,
++			);
++			const foreign = selected === a ? b : a;
++			expect(compile[1].join(" ")).not.toContain(
++				path.join(path.dirname(path.dirname(foreign.compilerPath)), "include"),
++			);
++		}
++	});
++
++	it("reports actionable environment-unavailable rather than a target source error without context", async () => {
++		const { root, filePath } = fixture();
++		safeSpawnAsync.mockResolvedValue({
++			status: 0,
++			stdout: "clang version fixture",
++			stderr: "",
++		});
++		vi.stubEnv("PI_LENS_TEST_MODE", "0");
++		await flushLatencyLog();
++		const sink = getLatencyLogPath();
++		const offset = fs.existsSync(sink) ? fs.statSync(sink).size : 0;
++		const result = await runner.run(
++			makeRunnerCtx(filePath, root, { kind: "cxx" }),
++		);
++		expect(result.failureKind).toBe("unavailable");
++		expect(result.failureMessage).toContain("leanContext");
++		expect(result.diagnostics[0]?.rule).toBe("environment-unavailable");
++		expect(safeSpawnAsync).not.toHaveBeenCalled();
++		await flushLatencyLog();
++		const rows = fs
++			.readFileSync(sink, "utf8")
++			.slice(offset)
++			.trim()
++			.split("\n")
++			.filter(Boolean)
++			.map((line) => JSON.parse(line));
++		expect(rows).toContainEqual(
++			expect.objectContaining({
++				phase: "degradation_ledger",
++				metadata: expect.objectContaining({
++					kind: "runner-empty-result",
++					subject: "cpp-check",
++					mode: "lean-context-unavailable",
++				}),
++			}),
++		);
++	});
++
++	it("declines a wrong compiler version or absent headers without running the C compiler", async () => {
++		const { root, filePath } = fixture();
++		const a = context(root, "4.35.0");
++		admit(root, a);
++		safeSpawnAsync.mockResolvedValue({
++			status: 0,
++			stdout: "Lean (version 4.33.1, fixture)",
++			stderr: "",
++		});
++		const mismatch = await runner.run(
++			makeRunnerCtx(filePath, root, { kind: "cxx" }),
++		);
++		expect(mismatch.failureKind).toBe("unavailable");
++		expect(mismatch.failureMessage).toMatch(/4\.35\.0.*4\.33\.1/);
++		expect(
++			safeSpawnAsync.mock.calls.some((call) =>
++				call[1].includes("-fsyntax-only"),
++			),
++		).toBe(false);
++		safeSpawnAsync.mockImplementation(
++			async (_command: string, args: string[]) => ({
++				status: 0,
++				stdout:
++					args[0] === "--version"
++						? "Lean (version 4.35.0, fixture)"
++						: path.join(root, "missing-sysroot"),
++				stderr: "",
++			}),
++		);
++		const missing = await runner.run(
++			makeRunnerCtx(filePath, root, { kind: "cxx" }),
++		);
++		expect(missing.failureKind).toBe("unavailable");
++		expect(missing.failureMessage).toContain("lean/lean.h");
++	});
++
++	it("does not mistake a commented or quoted include for a generated Lean dependency", async () => {
++		const { root, filePath } = fixture();
++		for (const source of [
++			"/* #include <lean/lean.h> */\nint bad = nope;",
++			'const char* raw = R"(\n#include <lean/lean.h>\n)";\nint bad = nope;',
++		]) {
++			fs.writeFileSync(filePath, source);
++			safeSpawnAsync.mockImplementation(
++				async (_command: string, args: string[]) =>
++					args[0] === "--version"
++						? { status: 0, stdout: "clang version fixture", stderr: "" }
++						: {
++								status: 1,
++								stdout: "",
++								stderr: `${filePath}:2:1: error: use of undeclared identifier 'nope'`,
++							},
++			);
++			const result = await runner.run(
++				makeRunnerCtx(filePath, root, { kind: "cxx" }),
++			);
++			expect(result.failureKind).toBe("blocking_diagnostics");
++		}
++	});
++
++	it("uses the admitted runtime directory with MSVC argv without adding global flags", async () => {
++		const { root, filePath } = fixture();
++		const a = context(root, "4.35.0");
++		admit(root, a);
++		safeSpawnAsync.mockImplementation(
++			async (command: string, args: string[]) => {
++				if (command === a.compilerPath)
++					return {
++						status: 0,
++						stdout:
++							args[0] === "--version"
++								? "Lean (version 4.35.0, fixture)"
++								: path.dirname(path.dirname(command)),
++						stderr: "",
++					};
++				if (args.includes("/Zs"))
++					return {
++						status: 1,
++						stdout: `${filePath}(2,25): error C2065: 'nope': undeclared identifier`,
++						stderr: "",
++					};
++				if (command === "cl" && args.length === 0)
++					return { status: 0, stdout: "MSVC fixture", stderr: "" };
++				return {
++					status: null,
++					error: new Error("tool not found"),
++					failure: "tool-not-found",
++					stdout: "",
++					stderr: "",
++				};
++			},
++		);
++		const result = await runner.run(
++			makeRunnerCtx(filePath, root, { kind: "cxx" }),
++		);
++		expect(result.failureKind).toBe("blocking_diagnostics");
++		expect(result.diagnostics[0]?.rule).toBe("C2065");
++		const compile = safeSpawnAsync.mock.calls.find((call) =>
++			call[1].includes("/Zs"),
++		)!;
++		expect(compile[1]).toContain(
++			`/I${path.join(path.dirname(path.dirname(a.compilerPath)), "include")}`,
++		);
++	});
++
++	it("keeps context-free ordinary C errors as findings", async () => {
++		const { root, filePath } = fixture();
++		fs.writeFileSync(filePath, "int main(void) { return nope; }\n");
++		safeSpawnAsync.mockImplementation(
++			async (_command: string, args: string[]) =>
++				args[0] === "--version"
++					? { status: 0, stdout: "clang version fixture", stderr: "" }
++					: {
++							status: 1,
++							stdout: "",
++							stderr: `${filePath}:1:25: error: use of undeclared identifier 'nope'`,
++						},
++		);
++		const result = await runner.run(
++			makeRunnerCtx(filePath, root, { kind: "cxx" }),
++		);
++		expect(result.status).toBe("failed");
++		expect(result.diagnostics[0]?.message).toContain(
++			"undeclared identifier 'nope'",
++		);
++		expect(result.failureKind).toBe("blocking_diagnostics");
++	});
++});
+diff --git a/tests/clients/dispatch/runners/cpp-check-review831.test.ts b/tests/clients/dispatch/runners/cpp-check-review831.test.ts
+new file mode 100644
+index 000000000..1b4cd487f
+--- /dev/null
++++ b/tests/clients/dispatch/runners/cpp-check-review831.test.ts
+@@ -0,0 +1,251 @@
++// Review 831: raw contributions, real content sentinels and lexical boundaries.
++import { ok } from "node:assert/strict";
++import * as fs from "node:fs";
++import * as path from "node:path";
++import { afterEach, expect, it, vi } from "vitest";
++import { setupTestEnvironment } from "../../test-utils.js";
++import { makeRunnerCtx } from "../../../support/runner-ctx.js";
++const { safeSpawnAsync, launchLSP } = vi.hoisted(() => ({
++	safeSpawnAsync: vi.fn(),
++	launchLSP: vi.fn(),
++}));
++vi.mock("../../../../clients/safe-spawn.js", async (original) => ({
++	...(await original<typeof import("../../../../clients/safe-spawn.js")>()),
++	safeSpawnAsync,
++}));
++vi.mock("../../../../clients/lsp/launch.js", () => ({ launchLSP }));
++import runner from "../../../../clients/dispatch/runners/cpp-check.js";
++import {
++	loadLSPConfig,
++	compileLspRegistry,
++	resetLSPConfigStateForTests,
++} from "../../../../clients/lsp/config.js";
++import { setSessionRootConfig } from "../../../../clients/lsp/session-roots.js";
++import {
++	setProjectTrustState,
++	resetProjectTrust,
++} from "../../../../clients/project-trust.js";
++import { FactStore } from "../../../../clients/dispatch/fact-store.js";
++import { fileContentProvider } from "../../../../clients/dispatch/facts/file-content.js";
++import { validateLeanContext } from "../../../../clients/lean-context.js";
++
++const envs: ReturnType<typeof setupTestEnvironment>[] = [];
++afterEach(() => {
++	resetLSPConfigStateForTests();
++	resetProjectTrust();
++	vi.unstubAllEnvs();
++	safeSpawnAsync.mockReset();
++	launchLSP.mockReset();
++	for (const env of envs.splice(0)) env.cleanup();
++});
++function fixture() {
++	const env = setupTestEnvironment("pi-lens-review831-");
++	envs.push(env);
++	const root = path.join(env.tmpDir, "project");
++	const global = path.join(env.tmpDir, "global");
++	fs.mkdirSync(root);
++	fs.mkdirSync(global);
++	vi.stubEnv("PI_LENS_HOME", global);
++	vi.stubEnv("PI_LENS_CONFIG_PATH", path.join(global, "config.json"));
++	fs.writeFileSync(
++		path.join(root, "lean-toolchain"),
++		"leanprover/lean4:v4.35.0",
++	);
++	const prefix = path.join(env.tmpDir, "toolchain");
++	fs.mkdirSync(path.join(prefix, "bin"), { recursive: true });
++	fs.mkdirSync(path.join(prefix, "include", "lean"), { recursive: true });
++	const compilerPath = path.join(prefix, "bin", "lean");
++	fs.writeFileSync(compilerPath, "fixture", { mode: 0o755 });
++	fs.writeFileSync(
++		path.join(prefix, "include", "lean", "lean.h"),
++		"/* fixture */",
++	);
++	const context = {
++		compilerPath,
++		targetVersion: "4.35.0",
++		moduleRoots: [root],
++	};
++	const file = path.join(root, "generated.c");
++	fs.writeFileSync(file, "#include <lean/lean.h>\nint bad = nope;\n");
++	safeSpawnAsync.mockImplementation(async (command: string, args: string[]) => {
++		if (command === compilerPath)
++			return {
++				status: 0,
++				stdout:
++					args[0] === "--version" ? "Lean (version 4.35.0, fixture)" : prefix,
++				stderr: "",
++			};
++		return args[0] === "--version"
++			? { status: 0, stdout: "clang version fixture", stderr: "" }
++			: {
++					status: 1,
++					stdout: "",
++					stderr: `${file}:2:1: error: malformed or unreadable source`,
++				};
++	});
++	launchLSP.mockResolvedValue({ kill: vi.fn() });
++	setProjectTrustState("trusted");
++	const write = (where: string, value: unknown) =>
++		fs.writeFileSync(
++			where,
++			JSON.stringify({
++				lsp: { serverOverrides: { lean: { leanContext: value } } },
++			}),
++		);
++	return { root, global, context, file, write };
++}
++async function registry(root: string) {
++	const config = await loadLSPConfig(root);
++	const admitted = compileLspRegistry(config, config.__provenance);
++	setSessionRootConfig(root, admitted);
++	return admitted;
++}
++
++it.each(["whole", "leaf", "array"])(
++	"refuses effective malformed %s contribution in both registered LSP and CPP rather than global A",
++	async (kind) => {
++		const f = fixture();
++		f.write(path.join(f.global, "config.json"), f.context);
++		const malformed =
++			kind === "whole"
++				? 42
++				: kind === "leaf"
++					? { targetVersion: 42 }
++					: { moduleRoots: [f.root, 42] };
++		f.write(path.join(f.root, ".pi-lens.json"), malformed);
++		const admitted = await registry(f.root);
++		const verdict = await admitted.registeredServers
++			.find((s) => s.id === "lean")!
++			.spawn(f.root)
++			.then(
++				() => "started",
++				(error: Error) => error.message,
++			);
++		const cpp = await runner.run(
++			makeRunnerCtx(f.file, f.root, { kind: "cxx" }),
++		);
++		expect(verdict).toMatch(/environment_unavailable.*leanContext/);
++		expect(cpp.failureKind).toBe("unavailable");
++		expect(cpp.failureMessage).toContain(path.join(f.root, ".pi-lens.json"));
++		expect(cpp.failureMessage).toContain(
++			"/lsp/serverOverrides/lean/leanContext",
++		);
++		expect(safeSpawnAsync).not.toHaveBeenCalled();
++		expect(launchLSP).not.toHaveBeenCalled();
++	},
++);
++it.each(["valid-partial", "full-recovery"])(
++	"retains valid context resolution and %s across actual registry and CPP",
++	async (kind) => {
++		const f = fixture();
++		f.write(
++			path.join(f.global, "config.json"),
++			kind === "full-recovery" ? 42 : { ...f.context, moduleRoots: [] },
++		);
++		f.write(
++			path.join(f.root, ".pi-lens.json"),
++			kind === "full-recovery" ? f.context : { moduleRoots: [f.root] },
++		);
++		const admitted = await registry(f.root);
++		expect(admitted.serverOverrides.get("lean")?.leanContext).toEqual(
++			f.context,
++		);
++		await admitted.registeredServers
++			.find((s) => s.id === "lean")!
++			.spawn(f.root);
++		const cpp = await runner.run(
++			makeRunnerCtx(f.file, f.root, { kind: "cxx" }),
++		);
++		expect(cpp.failureKind).toBe("blocking_diagnostics");
++		expect(launchLSP.mock.calls[0][0]).toBe(f.context.compilerPath);
++	},
++);
++it("keeps invalid contributions atomic until all supplied axes are replaced by valid higher partials", async () => {
++	const f = fixture();
++	f.write(path.join(f.global, "config.json"), f.context);
++	f.write(path.join(f.root, ".pi-lens.json"), {
++		targetVersion: 42,
++		moduleRoots: [f.root],
++	});
++	const nested = path.join(f.root, "nested");
++	fs.mkdirSync(nested);
++	const nestedConfig = path.join(nested, ".pi-lens.json");
++	f.write(nestedConfig, { targetVersion: "4.35.0" });
++	const firstConfig = await loadLSPConfig(nested);
++	const rejection = firstConfig.__leanContextRejection;
++	ok(
++		rejection,
++		"expected bounded rejection provenance before inspecting its keys",
++	);
++	expect(Object.keys(rejection).sort()).toEqual(["file", "key", "tier"]);
++	const first = compileLspRegistry(firstConfig, firstConfig.__provenance);
++	await expect(
++		first.registeredServers.find((s) => s.id === "lean")!.spawn(nested),
++	).rejects.toThrow(/environment_unavailable/);
++	expect(safeSpawnAsync).not.toHaveBeenCalled();
++	f.write(nestedConfig, { targetVersion: "4.35.0", moduleRoots: [f.root] });
++	const recovered = await registry(nested);
++	expect(recovered.serverOverrides.get("lean")?.leanContext).toEqual(f.context);
++	await recovered.registeredServers.find((s) => s.id === "lean")!.spawn(nested);
++});
++
++it("preserves the native unreadable-file verdict from real file provider null through FactStore to CPP", async () => {
++	const f = fixture();
++	fs.unlinkSync(f.file);
++	const facts = new FactStore();
++	const ctx = makeRunnerCtx(f.file, f.root, { kind: "cxx", facts });
++	await fileContentProvider.run(ctx, facts);
++	expect(facts.getFileFact(f.file, "file.content")).toBeNull();
++	const result = await runner.run(ctx);
++	expect(result.failureKind).toBe("blocking_diagnostics");
++	expect(result.diagnostics[0]?.message).toContain("unreadable source");
++	expect(
++		safeSpawnAsync.mock.calls.some((call) => call[1].includes("-fsyntax-only")),
++	).toBe(true);
++});
++it.each([
++	'#include <lean/lean.h"\nint bad = ;',
++	'#include "lean/lean.h>\nint bad = ;',
++	"#\ninclude <lean/lean.h>\nint bad = ;",
++	"#include <lean/lean.h> junk\nint bad = ;",
++	"// continued \\\n#include <lean/lean.h>\nint bad = ;",
++	"// continued \\\r\n#include <lean/lean.h>\nint bad = ;",
++])(
++	"keeps malformed or commented directive on native source-error path: %j",
++	async (source) => {
++		const f = fixture();
++		fs.writeFileSync(f.file, source);
++		const result = await runner.run(
++			makeRunnerCtx(f.file, f.root, { kind: "cxx" }),
++		);
++		expect(result.failureKind).toBe("blocking_diagnostics");
++		expect(result.diagnostics[0]?.message).toContain("malformed");
++	},
++);
++it.each(['#include "lean/lean.h"\n', "#inc\\\nlude <lean/lean.h>\n"])(
++	"recognizes the supported paired logical include: %j",
++	async (source) => {
++		const f = fixture();
++		fs.writeFileSync(f.file, source);
++		const result = await runner.run(
++			makeRunnerCtx(f.file, f.root, { kind: "cxx" }),
++		);
++		expect(result.failureKind).toBe("unavailable");
++		expect(safeSpawnAsync).not.toHaveBeenCalled();
++	},
++);
++it("rejects compiler symlinks before registry probes rather than erase argv0", async () => {
++	const f = fixture();
++	const target = path.join(path.dirname(f.context.compilerPath), "lean-real");
++	fs.renameSync(f.context.compilerPath, target);
++	fs.symlinkSync(target, f.context.compilerPath);
++	expect(() => validateLeanContext(f.context)).toThrow(/symlink.*unsupported/);
++	f.write(path.join(f.root, ".pi-lens.json"), f.context);
++	const admitted = await registry(f.root);
++	const cpp = await runner.run(makeRunnerCtx(f.file, f.root, { kind: "cxx" }));
++	await expect(
++		admitted.registeredServers.find((s) => s.id === "lean")!.spawn(f.root),
++	).rejects.toThrow(/environment_unavailable/);
++	expect(cpp.failureKind).toBe("unavailable");
++	expect(safeSpawnAsync).not.toHaveBeenCalled();
++});
+diff --git a/tests/clients/lean-context.test.ts b/tests/clients/lean-context.test.ts
+new file mode 100644
+index 000000000..dbe7bef23
+--- /dev/null
++++ b/tests/clients/lean-context.test.ts
+@@ -0,0 +1,72 @@
++import * as fs from "node:fs";
++import * as os from "node:os";
++import * as path from "node:path";
++import { afterEach, expect, it, vi } from "vitest";
++import {
++	leanContextEnv,
++	validateLeanContext,
++} from "../../clients/lean-context.js";
++
++const dirs: string[] = [];
++afterEach(() => {
++	vi.unstubAllEnvs();
++	for (const dir of dirs.splice(0))
++		fs.rmSync(dir, { recursive: true, force: true });
++});
++
++it("validates only existing exact compiler context and canonical search-path-safe module directories", () => {
++	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-lens-lean-context-"));
++	dirs.push(root);
++	const compilerPath = path.join(root, "lean");
++	fs.writeFileSync(compilerPath, "fixture", { mode: 0o755 });
++	const context = {
++		compilerPath,
++		targetVersion: "4.36.0-rc1",
++		moduleRoots: [root],
++	};
++	expect(validateLeanContext(context)).toEqual(context);
++	const invalidRoot = path.join(root, `with${path.delimiter}delimiter`);
++	fs.mkdirSync(invalidRoot);
++	const alias = path.join(root, "alias");
++	fs.symlinkSync(invalidRoot, alias, "dir");
++	for (const input of [
++		null,
++		[],
++		42,
++		{ ...context, command: "sh" },
++		{ ...context, env: {} },
++		{ ...context, compilerPath: "lean" },
++		{ ...context, compilerPath: path.join(root, "missing", "lean") },
++		{ ...context, compilerPath: path.join(root, "sh") },
++		{ ...context, targetVersion: "latest" },
++		{ ...context, targetVersion: "4.35.0; bad" },
++		{ ...context, moduleRoots: ["relative"] },
++		{ ...context, moduleRoots: [compilerPath] },
++		{ ...context, moduleRoots: [invalidRoot] },
++		{ ...context, moduleRoots: [alias] },
++		{ ...context, moduleRoots: Array(33).fill(root) },
++	])
++		expect(() => validateLeanContext(input)).toThrow(
++			/environment_unavailable.*leanContext/,
++		);
++});
++
++it("replaces ambient Lean paths without mutating the parent environment or reintroducing selection variables", () => {
++	vi.stubEnv("LEAN_PATH", "/foreign/modules");
++	vi.stubEnv("LEAN_SYSROOT", "/foreign/sysroot");
++	vi.stubEnv("LEAN_SRC_PATH", "/foreign/source");
++	vi.stubEnv("ELAN_TOOLCHAIN", "foreign");
++	const context = {
++		compilerPath: "/admitted/bin/lean",
++		targetVersion: "4.35.0",
++		moduleRoots: ["/admitted/modules"],
++	};
++	const env = leanContextEnv(context);
++	expect(env.LEAN_PATH).toBe("/admitted/modules");
++	for (const key of ["LEAN_SYSROOT", "LEAN_SRC_PATH", "ELAN_TOOLCHAIN"]) {
++		expect(Object.hasOwn(env, key)).toBe(true);
++		expect(env[key]).toBeUndefined();
++	}
++	expect(leanContextEnv({ ...context, moduleRoots: [] }).LEAN_PATH).toBe("");
++	expect(process.env.LEAN_PATH).toBe("/foreign/modules");
++});

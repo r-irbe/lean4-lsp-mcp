@@ -1,0 +1,338 @@
+{
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/source_mutation_proof.py": {
+    "sha256": "14ca1bcff026202a84f198f2f651835bcaaa3e924451475a79fab1d29692c54f"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/roots-green.log": {
+    "sha256": "e5c27451fb27a76951771bec1810d9d73674f16d53bb97879c7d592a49ac4cc7"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/source-manifest.json": {
+    "sha256": "b8a421513053ee9c6f4beb82a47e81e1de61465805b9f424f36b6d09cb9141e7"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutation-attempt-3-run.log": {
+    "sha256": "7ff23162451570e76455a905f644c46083dfab56a5f8402b22d4e6551ead25bf"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/lean-lsp-mcp-repair.patch": {
+    "sha256": "bf17462088c9a7076269e587883a67f87166797e9eb90e5cec3eda0dd581b1a7"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/stage-b-red.log": {
+    "sha256": "d0eba9dc0a6c854a36cf0858cd0502208293f7fa17990339edd129a024b28b6a"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutation-attempt-2-run.log": {
+    "sha256": "6d53a2fcfa09a20ab1e0b9c4bcd98eeeb77367597381ca4e79716599b5f8315a"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutation-summary.json": {
+    "sha256": "3b5286b7cdf7eef150ec48ca62083b6593c55a429eacbbeb4f9bb7c44a50a928"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/final-tests.log": {
+    "sha256": "609a99d7621623f6564644b9d57c7588a0c1b948b079866354e4e24bb9104374"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/stage-ab-green.log": {
+    "sha256": "5ff890f975da5e0dd65199353ae0c20674fdf04ccd258646e1298ae46d658fd4"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/workers-green.log": {
+    "sha256": "69e48da473e803973961d16a2e5e7deecedf248b97d4173c70f86b268a78b119"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/stage-a.patch": {
+    "sha256": "4ef5fdbfe335ef6bca8c924a0889dccad8f15348d979a4063c8cd80ed67eeebb"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/final-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/stage-a-red.log": {
+    "sha256": "02436a26f2e8cb25c7b680e42aa435ca0e32f9cdda226559463c2e7c2a751984"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/pi-lens-repair.patch": {
+    "sha256": "df4a57d8c41bf9a518326afd67d0ff72e91ddf029ed5c27837bee897f88dfcdb"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/stage-a-green.log": {
+    "sha256": "9fc162498b72322b8b51cd4bd73cbcd9c352fe313711a5a892a7bee89a5978ee"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/stage-b-green.log": {
+    "sha256": "63777a175acedba2891f4a9f2ec9b8df79c520fb2d05926c0c9ab3ee94e79c10"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/commands.json": {
+    "sha256": "76b7edb3933b64982f54de30c7738a312a00400a049b3d9fdb3891c2a0db7030"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutation-run.log": {
+    "sha256": "0e0275cf42739874939f06e4109b825165b9fa3285f9713e67b42792eda3e7b2"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/stage-b-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/stage-a-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/diagnostics-green.log": {
+    "sha256": "2e72e88eececdb445a19f85122c31e737f103522a688a983aab07e2bc7db7ac6"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/generated-context-gate-restore-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/baseline-build-pi-lens.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/baseline-build-lean-lsp-mcp.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/generated-context-gate-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/attempt-2-restore-verification.json": {
+    "sha256": "c80fd93f4d99fb7b7bcbe322d3f58302c3e7d04fc4b2938df2318c83598306d8"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/restored-tests-pi-lens.log": {
+    "sha256": "8ab967d65e431d3e09c09b23941b052e94d30c8b939350b81d30014ee239b3ba"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/restored-tests-lean-lsp-mcp.log": {
+    "sha256": "51ee51e1cb4003e7d14c19621cf5c2329182012fab8d0f91a94be6935f40ccb9"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/baseline.json": {
+    "sha256": "7633f2d8e76bb1a38650995396af7d01632c1b5ae09325a874603b275b75aa87"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/generated-context-gate-tests.log": {
+    "sha256": "ec007500e8e9cfd7459e8c319867e371185e47111352e8508337b686b20f3888"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/checkpoint.json": {
+    "sha256": "7ff23162451570e76455a905f644c46083dfab56a5f8402b22d4e6551ead25bf"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/runners-cpp-check.ts.original": {
+    "sha256": "f49cb18bbf9dff5b3696f31a4bfc19a88f96dccbeb59ddc8bc6de086083cbe30"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/attempt-1-restore-verification.json": {
+    "sha256": "0c8257d41c39ce44614508cbc87b865f9686068c89f38ff02fa8174c2af28dcb"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/rejected-context-presence-tests.log": {
+    "sha256": "38bd13f60d05a7fc80f11e2e0b0b98def2d2d10769224af55a64d73fd2bf9638"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/rejected-context-presence-restore-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/target-include-plan-restore-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/lsp-config.ts.original": {
+    "sha256": "5c92866bd8f055b44f256a2e47b6eadb4b8a2dca83a0a23f29c353cfd191d72e"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/target-include-plan-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/registry-trust-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/registry-trust-restore-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/version-admission-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/registry-trust-tests.log": {
+    "sha256": "1eb62c1aeffe352b778aa7be191914ded391b1cbd3ddb73a6db5b036c0f0cf12"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/clients-lean-context.ts.original": {
+    "sha256": "8f5572cf0f53c55d19ef10f98832d0d7f8b8cc2f86c702e8bf400b051f03fb2a"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/runners-cpp-check.ts.original": {
+    "sha256": "f49cb18bbf9dff5b3696f31a4bfc19a88f96dccbeb59ddc8bc6de086083cbe30"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/baseline-build-lean-lsp-mcp.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/version-admission-tests.log": {
+    "sha256": "8b2191116af638e2aa8971ac411600d8babeb408f998862ce1f5be0e10e17d36"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/baseline-build-pi-lens.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/baseline.json": {
+    "sha256": "e0a90a13babf0976b037781b013a5383cb07a92a29becbd6cabbe7d9cc909d4a"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/checkpoint.json": {
+    "sha256": "97e5280b0615cb40b9c4bdd98081088584b0d54d6c9f91532a8a849c3f781a4e"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/target-include-plan-tests.log": {
+    "sha256": "e30a7b31cd23fcefc8a4eab2e8a51f0131a826660130c4dc3a7952c0d966a242"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/rejected-context-presence-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/version-admission-restore-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/generated-context-gate-restore-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/generated-context-gate-build.log": {
+    "sha256": "4d776ae072678b4d3b47d174270db2ff65e94ca5ac8699a50a621a83ee9b9e63"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/tmp/arch-YM6kPF/lean-project.toml": {
+    "sha256": "5dd281d07863ee9bf8f61980fa1adea59d9c8322e338ea2f6c7e1a4b2ba319f9"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/tmp/arch-YM6kPF/packages/Base/A.lean": {
+    "sha256": "7fe26826b2c193e23db53f5f6f300cb3b9deb9d41f1f87d2a7a1ef48884674f7"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/tmp/node-compile-cache/v26.5.1-x64-8d7ad2ee-1000/ac68c2c9": {
+    "sha256": "04181df7d25febcc9fd14b74eef755b6be8d07a873cb61be233c7e88db2a1ede"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/clients-lean-context.ts.original": {
+    "sha256": "8f5572cf0f53c55d19ef10f98832d0d7f8b8cc2f86c702e8bf400b051f03fb2a"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/checkpoint.json": {
+    "sha256": "28237290859ed225f0e6fc722f3555a51db66b16966eef26468ef4b86c095172"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/src-project_root.ts.original": {
+    "sha256": "299fc6367af782ab14ad6daf6484cf74c6300528f83cdfbb36a553a619b7b515"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/nearest-root-restore-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/version-admission-tests.log": {
+    "sha256": "fcca79daa95d42d548607a2197b46b35f4e6498bfda1b4754024a66bdfc5414f"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/baseline-build-pi-lens.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/session-context-reuse-restore-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/version-admission-restore-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/baseline-build-lean-lsp-mcp.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/nearest-root-tests.log": {
+    "sha256": "93a3770ecb109eca43c4d3d7fa36fa7fcffc475395f7e847dc340a8e6c7b0ee3"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/session-context-reuse-tests.log": {
+    "sha256": "1ab83bb3b5978405ca6bd73d66a7f14795719eeb7e44ecebd2137e9426a59d5c"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/runners-cpp-check.ts.original": {
+    "sha256": "f49cb18bbf9dff5b3696f31a4bfc19a88f96dccbeb59ddc8bc6de086083cbe30"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/lsp-config.ts.original": {
+    "sha256": "5c92866bd8f055b44f256a2e47b6eadb4b8a2dca83a0a23f29c353cfd191d72e"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/baseline.json": {
+    "sha256": "5f52cf09a847c5bbc2cd46d43e3744534120578c5aecfb1e868611674e3dd331"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/session-context-reuse-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/nearest-root-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/src-index.ts.original": {
+    "sha256": "5d58e18d7b902da28ca8fac115ae9a570a18dc931f9c1d47535b31bb8076db1e"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/version-admission-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/stage-c-green.log": {
+    "sha256": "e9959f4a80a2ff4bc9af22a17f4695b7b312bc7b14b2cc13de18ee4c558c602c"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/full-typecheck-unchanged-inputs.json": {
+    "sha256": "c3914819882e19546001c5e667c21ef008ed246f28c0378c75918411a246377d"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/format-check.log": {
+    "sha256": "e982f099e2efe58157a86dec0311fbab962c7de3e2473586297fe31fd18e699a"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/final-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/generated-before.json": {
+    "sha256": "d3558fc3a21b5633862791c8723205db5d426469b1a1f113fbd67766d0f0e7b0"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/changed-tests-types.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/baseline-tool-cwd-run.log": {
+    "sha256": "030a298f3c90a5a66d981ba79dc4a16f79535b29ed3dda92d891582bc7c65e34"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/final-own-tests.log": {
+    "sha256": "9e1dd4bc35bbbc072ab978dcb2de07d30b181f013d8b15a4a7691323b343113e"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/base-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/stage-c-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/base-tests.log": {
+    "sha256": "3845c4848e80ab7d252bbef53070a7d96ab9d77f23222cce8bce9c42c2059f53"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/stage-c-red.log": {
+    "sha256": "1cdcbb14cae654a594817ad3047bd9436adaa0496e95ead55ebc7631844b8865"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/tsconfig.changed-tests.json": {
+    "sha256": "93e2b8c837b01c4c344dcf3e060d697d999aaf69f0875d3a03606e1382b716bc"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/final-types.log": {
+    "sha256": "af10fcb797720989f94cb9c678411bf2f82114e59d1edc803133f9d6f039d0c2"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/final-tests.log": {
+    "sha256": "843febfdbacb1b78cbe9daef32ea6fad4d715eefdf5e992a59319c6fc303f5c2"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/tsconfig.in-place.json": {
+    "sha256": "915e471a6714366e1f38a20a0095023f157fd8cecd84a5f1374db1df66ac7b6d"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/final-format.log": {
+    "sha256": "6b559a2a2ad322c566cb1f559ef27b7ac4b3b8db1a87dace1b33132f9ca7f250"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/legacy-fallback-callers.txt": {
+    "sha256": "1fa1e3aa7f7615917539d60df89e7653aca8af06dd2c96c6fbb260bf85d73a70"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/format-write.log": {
+    "sha256": "4ea8ab2b003b68f0ea4e33d5899b227efbe7798c2bfa539714ff9ac2f843513b"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/stage-c-invalid-context-red.log": {
+    "sha256": "135ad3a02dcf369ca29d7cc3e8e41b1404c158679cb7077636ad0a005326871f"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/base-in-place-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/lean-context-class-sweep.txt": {
+    "sha256": "b5bd8830d342ccb8481f10d0bbb76d4eca9abf372b1cebaed6e60a1545c6f02b"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/generated-after.json": {
+    "sha256": "706f56421c725de9267859dbdaf80a36d3c0076e1d3f4dcbb2290883c5fd1fb8"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/final-changed-tests-types.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/baseline_tool_cwd.py": {
+    "sha256": "f2ba3e7c7d4f0a3bd30587fcc3f7fea693d17081bf84c847945df386a658c059"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/baseline-tool-cwd/clients-config-schema.ts.original": {
+    "sha256": "ffb20d60d73dea69fd186d2462429e6fcfbddeb4dc6d3675ab7e1b7a4fd0eb08"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/baseline-tool-cwd/clients-lean-context.ts.original": {
+    "sha256": "8f5572cf0f53c55d19ef10f98832d0d7f8b8cc2f86c702e8bf400b051f03fb2a"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/baseline-tool-cwd/clients-lsp-config.ts.original": {
+    "sha256": "5c92866bd8f055b44f256a2e47b6eadb4b8a2dca83a0a23f29c353cfd191d72e"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/baseline-tool-cwd/base-tests.log": {
+    "sha256": "3608d62785422f8c2f08094b63ce0ac6a505bdae4c5d8ab49871aa2a3336ba34"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/baseline-tool-cwd/base-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/baseline-tool-cwd/clients-dispatch-runners-cpp-check.ts.original": {
+    "sha256": "f49cb18bbf9dff5b3696f31a4bfc19a88f96dccbeb59ddc8bc6de086083cbe30"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/baseline-tool-cwd/checkpoint.json": {
+    "sha256": "030a298f3c90a5a66d981ba79dc4a16f79535b29ed3dda92d891582bc7c65e34"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/baseline-tool-cwd/restore-build.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/tmp/pi-lens-test-tools-478073512424/probe-cache.json": {
+    "sha256": "21e51fdb5945ce2c1fd48c0a1537e9dcf0d5b503c0ac59ac778994f909d35f24"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/.repair-evidence/tmp/pi-lens-test-tools-478073512424/bin/oxlint": {
+    "sha256": "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb"
+  },
+  "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/REVIEW.md": {
+    "sha256": "a1fead063d20e2ba7599244475e8fd967bb651609676312064681d1cfc11fd7b"
+  }
+}
