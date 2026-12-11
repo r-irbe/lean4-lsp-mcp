@@ -13,6 +13,11 @@
 | Inspect expected type of a hole `_` or subterm | `lean_goal` (`target: "term"`) | ~50-200 ms | Yes |
 | Get ranked tactic advice, route hints, & static abstract-interpretation certificates (`NatSubTruncation`, `NatDivModByZero`) | `lean_goal` (`target: "altproof"`) or `lean_metrics` (`action: "altproof"`) | < 10 ms (offline) / ~100 ms (live) | Optional |
 | Get all compiler errors, warnings, & unsolved goals for a file | `lean_diagnostics` | ~100-500 ms | Yes |
+| Get imports and declaration signatures/ranges without reading the whole file | `lean_file_outline` | ~100-500 ms live, < 10 ms source fallback | Optional |
+| Build the project with optional clean/cache steps | `lean_build` | build-dependent | No (spawns `lake` directly) |
+| Get resolved “Try This” edits / quick fixes for a line | `lean_code_actions` | ~100-500 ms | Yes |
+| Inspect panel widgets / widget JavaScript at a position | `lean_get_widgets` / `lean_get_widget_source` | ~100-500 ms | Yes |
+| Get premises for `simp`/`aesop` at the current goal | `lean_hammer_premise` | server-dependent | Yes (plus premise server) |
 | Test if a theorem statement is false before proving it | `lean_counterexample_search` | ~2-15 s | No (isolated scratch process) |
 | Find where a theorem/def/structure is defined (file & line) | `lean_lookup_symbol` | < 5 ms | **No** (reads `.ilean` cache) |
 | Find what constants a declaration uses or what uses it | `lean_decl_references` | < 5 ms | **No** (reads `.ilean` cache) |
@@ -220,6 +225,43 @@ Consolidated project/module metrics, architecture projections, and AltProof anal
   {"target": "MyProject/Foundations/CS", "action": "axiom_audit"}
   {"target": "MyProject/QualityGates.lean", "action": "altproof", "goal": "g1 <= g2"}
   ```
+
+#### Compiled kernel census (`lean_metrics`, `action: "kernel_census"`)
+
+Static `action: "census"` remains a source scan. For compiled proof coverage:
+
+```json
+{"action":"kernel_census","target":".","prefix":"MyProject","mode":"check","format":"json"}
+```
+
+The target must be a Lake project inside the served workspace. Check mode is the
+read-only default: it validates the stored receipt, SHA-256 source/artifact/config
+and compiler/import context, without starting Lean or a build. Imported digests
+are reused only when resolved path, device, inode, size, mtime and ctime match
+the verified snapshot and the timestamp is at least two seconds old. Set
+`rehashImports: true` to read and hash every import again; this can take minutes. Missing, legacy,
+failed, malformed and stale evidence is never `gateEligible: true`.
+
+Use `mode: "rebuild"` explicitly to build all selected source modules, replay
+eligible constants and write a fresh receipt plus logs. `receiptPath` defaults
+to `.lake/kernel-census/<prefix>.json` inside the target project. Symlink and
+out-of-project destinations are refused. Check defaults to 120 seconds; rebuild
+to 20 minutes; `timeoutMs` may be 1,000 through 3,600,000. On POSIX, timeout kills
+the adapter process group, including build children. Server disposal, EOF and
+shutdown signals also terminate active adapter groups.
+
+Use an MCP installation nested inside the proof-skills toolkit, or configure
+`LEAN_PROOF_SKILLS_ROOT` in the server environment. A requested project cannot
+supply an executable adapter. A missing
+optional toolkit reports `unavailable`. The same generic Python adapter is the
+producer and freshness checker; the MCP layer does not implement another audit.
+
+Results distinguish unique compiled constants, replayed eligible constants,
+private theorem constants, unsafe/partial exclusions and the transitive axiom
+footprint. External imported library bodies remain the replay base; discarded
+anonymous examples are not serialized theorem constants. Large manifests remain
+in the receipt. Because rebuild can write build outputs, tool metadata declares
+`lean_metrics` may write even though check itself is read-only.
 
 #### `lean_module_census`
 Direct declaration census over a directory or `.lean` file.

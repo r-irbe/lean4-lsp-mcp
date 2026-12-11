@@ -5,7 +5,11 @@
 
 import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { auditLeanProofFidelity } from "../src/proof_fidelity_audit.ts";
+import { McpServer, TOOL_DEFINITIONS } from "../src/index.ts";
 
 describe("auditLeanProofFidelity - 7 Defect Detectors & Clean Theorem Baseline", () => {
   it("detects all 7 specification and vacuity defect classes with line numbers and remediation hints", () => {
@@ -109,5 +113,96 @@ describe("auditLeanProofFidelity - 7 Defect Detectors & Clean Theorem Baseline",
     const report = auditLeanProofFidelity(fpSource);
     const subDiags = report.diagnostics.filter((d) => d.kind === "NAT_SUB_UNGUARDED");
     assert.equal(subDiags.length, 0, `Expected 0 NAT_SUB_UNGUARDED, got: ${JSON.stringify(subDiags)}`);
+  });
+
+  it("exposes configPath on lean_metrics schema and forwards it in proof_fidelity / kernel_audit", async () => {
+    const metricsDef = TOOL_DEFINITIONS.find((t) => t.name === "lean_metrics");
+    assert.ok(metricsDef, "Expected lean_metrics in TOOL_DEFINITIONS");
+    assert.equal(
+      metricsDef.inputSchema?.properties?.configPath?.type,
+      "string",
+      "Expected lean_metrics inputSchema.properties.configPath to have type 'string'",
+    );
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lean-fidelity-cfg-"));
+    try {
+      const projDir = path.join(tmpDir, "proj");
+      const cfgDir = path.join(tmpDir, "external-cfg");
+      fs.mkdirSync(projDir, { recursive: true });
+      fs.mkdirSync(cfgDir, { recursive: true });
+
+      const leanFile = path.join(projDir, "Sample.lean");
+      fs.writeFileSync(
+        leanFile,
+        [
+          "theorem custom_route_target (CustomFidelityMarker : Nat) : CustomFidelityMarker = CustomFidelityMarker := by",
+          "  rfl",
+        ].join("\n"),
+        "utf-8",
+      );
+
+      const customConfigPath = path.join(cfgDir, "custom-lean-project.toml");
+      fs.writeFileSync(
+        customConfigPath,
+        [
+          "[rules]",
+          "no_grind = true",
+          "",
+          "[[altproof.tactics]]",
+          'name = "custom_fidelity_tac"',
+          'replacement = "by custom_fidelity_tac"',
+          'route = "custom-fidelity-route"',
+          'match = "CustomFidelityMarker"',
+          'summary = "Close via custom_fidelity_tac"',
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+
+      const server = new McpServer(projDir);
+
+      const withoutCfg = JSON.parse(
+        await server.executeTool("lean_metrics", {
+          action: "proof_fidelity",
+          target: leanFile,
+          profile: "default",
+          format: "json",
+        }),
+      );
+      assert.equal(
+        withoutCfg.wasmDiagnostics.some((d) => d.operator === "custom_fidelity_tac"),
+        false,
+        "Baseline without configPath must not emit custom_fidelity_tac",
+      );
+
+      const withCfgFidelity = JSON.parse(
+        await server.executeTool("lean_metrics", {
+          action: "proof_fidelity",
+          target: leanFile,
+          profile: "default",
+          configPath: customConfigPath,
+          format: "json",
+        }),
+      );
+      assert.ok(
+        withCfgFidelity.wasmDiagnostics.some((d) => d.operator === "custom_fidelity_tac"),
+        `Expected proof_fidelity with configPath to emit custom_fidelity_tac, got: ${JSON.stringify(withCfgFidelity.wasmDiagnostics)}`,
+      );
+
+      const withCfgKernel = JSON.parse(
+        await server.executeTool("lean_metrics", {
+          action: "kernel_audit",
+          target: leanFile,
+          profile: "default",
+          configPath: customConfigPath,
+        }),
+      );
+      assert.ok(
+        withCfgKernel.wasmDiagnostics.some((d) => d.operator === "custom_fidelity_tac"),
+        `Expected kernel_audit with configPath to emit custom_fidelity_tac, got: ${JSON.stringify(withCfgKernel.wasmDiagnostics)}`,
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
