@@ -4,6 +4,13 @@ All notable changes to `lean4-lsp-mcp` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Guarded project builds (`lean_build`)**: Added a structured
+  `lake clean` / `lake exe cache get` / `lake build` tool. It refuses to
+  race an active Lake build, bounds output, supports
+  `LEAN_BUILD_TIMEOUT_MS`, and refreshes the project LSP worker after a
+  successful build.
+
 ## [0.9.0] - 2026-12-09
 
 ### Added
