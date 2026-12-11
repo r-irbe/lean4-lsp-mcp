@@ -87,45 +87,45 @@ export type DiagnosticKind =
   | "OverConcreteFixedArity"
   | "UnannotatedCollectionLiteral"
   | "HaveSubgoalNatTruncation"
-  | "SairLaw01LetZetaTax"
-  | "SairLaw01bDagSharing"
-  | "SairLaw01cSiblingWhnfCse"
-  | "SairLaw02ClosedSubtreeHoist"
-  | "SairLaw02bInnerBinderOrder"
-  | "SairLaw03ConstantLeftOp"
-  | "SairLaw03bConstantLeftPow2Mask"
-  | "SairLaw04PointFreeEtaWrapper"
-  | "SairLaw05SharedAbbrevMotive"
+  | "KernelLaw01LetZetaTax"
+  | "KernelLaw01bDagSharing"
+  | "KernelLaw01cSiblingWhnfCse"
+  | "KernelLaw02ClosedSubtreeHoist"
+  | "KernelLaw02bInnerBinderOrder"
+  | "KernelLaw03ConstantLeftOp"
+  | "KernelLaw03bConstantLeftPow2Mask"
+  | "KernelLaw04PointFreeEtaWrapper"
+  | "KernelLaw05SharedAbbrevMotive"
   | "KernelBrecOnTax"
-  | "SairLaw07CsimpDualPath"
-  | "SairLaw08BoolRecOverIte"
-  | "SairLaw09UnboxedProductSpine"
-  | "SairLaw10CpsPairElim"
-  | "SairLaw11InductivePreHoist"
-  | "SairLaw12DirectNatRecSign"
-  | "SairLaw12bUnboxedQuotientSignDiff"
-  | "SairLaw13MultiLimbSquare"
-  | "SairLaw13bSingleLimbSquare"
+  | "KernelLaw07CsimpDualPath"
+  | "KernelLaw08BoolRecOverIte"
+  | "KernelLaw09UnboxedProductSpine"
+  | "KernelLaw10CpsPairElim"
+  | "KernelLaw11InductivePreHoist"
+  | "KernelLaw12DirectNatRecSign"
+  | "KernelLaw12bUnboxedQuotientSignDiff"
+  | "KernelLaw13MultiLimbSquare"
+  | "KernelLaw13bSingleLimbSquare"
   | "KernelPowerOfTwoDivMod"
-  | "SairLaw14bGmpHornerAsymmetry"
-  | "SairLaw14cBitwiseSubpipeline"
-  | "SairLaw15SwarWordPacking"
-  | "SairLaw16FixedTripUnroll"
-  | "SairLaw16bGmpLimbAlignment"
-  | "SairLaw17CbvStateCanonical"
-  | "SairLaw18FrontierZddMask"
-  | "SairLaw18bSingleBitPopcount"
-  | "SairLaw19CombinedLookaheadGuard"
-  | "SairLaw19bZeroMaskPrune"
-  | "SairLaw20AnfZhegalkinRotation"
-  | "SairLaw21HeuristicListPerm"
-  | "SairLaw22ZeroPropRuntimeCone"
-  | "SairLaw22bHotColdSeparation"
-  | "SairLaw22cNamedRecursorBinders"
-  | "SairLaw23ZeroTypeclassHotCone"
-  | "SairLaw24OptimalCpsArity"
-  | "SairLaw25ModuleHeaderHumanization"
-  | "SairLaw25bAbbrevLiteralExtraction"
+  | "KernelLaw14bGmpHornerAsymmetry"
+  | "KernelLaw14cBitwiseSubpipeline"
+  | "KernelLaw15SwarWordPacking"
+  | "KernelLaw16FixedTripUnroll"
+  | "KernelLaw16bGmpLimbAlignment"
+  | "KernelLaw17CbvStateCanonical"
+  | "KernelLaw18FrontierZddMask"
+  | "KernelLaw18bSingleBitPopcount"
+  | "KernelLaw19CombinedLookaheadGuard"
+  | "KernelLaw19bZeroMaskPrune"
+  | "KernelLaw20AnfZhegalkinRotation"
+  | "KernelLaw21HeuristicListPerm"
+  | "KernelLaw22ZeroPropRuntimeCone"
+  | "KernelLaw22bHotColdSeparation"
+  | "KernelLaw22cNamedRecursorBinders"
+  | "KernelLaw23ZeroTypeclassHotCone"
+  | "KernelLaw24OptimalCpsArity"
+  | "KernelLaw25ModuleHeaderHumanization"
+  | "KernelLaw25bAbbrevLiteralExtraction"
   | "AltProofRouteCandidate";
 
 export interface CodeReplacement {
@@ -413,12 +413,15 @@ export const AbstractLattice = {
 export class LeanAbstractInterpreter {
   private declarations: Map<string, AbstractLatticeState> = new Map();
   private wasmModule: any = null;
+  private wasmInstance: WasmInstanceLike | null = null;
 
   constructor(wasmInstance?: WasmInstanceLike | null | any) {
     const resolved = wasmInstance === undefined ? getDefaultWasmInstance() : wasmInstance;
     if (resolved && typeof resolved === "object" && "exports" in resolved) {
-      this.wasmModule = (resolved as WasmInstanceLike).exports;
+      this.wasmInstance = resolved as WasmInstanceLike;
+      this.wasmModule = this.wasmInstance.exports;
     } else {
+      this.wasmInstance = resolved ? { exports: resolved } : null;
       this.wasmModule = resolved || null;
     }
   }
@@ -456,6 +459,7 @@ export class LeanAbstractInterpreter {
       const wasm = (globalThis as any).WebAssembly;
       if (typeof wasm !== "undefined") {
         const { instance } = await wasm.instantiate(wasmBytes, {});
+        this.wasmInstance = instance as WasmInstanceLike;
         this.wasmModule = instance.exports;
         return true;
       }
@@ -1637,23 +1641,31 @@ export class LeanAbstractInterpreter {
   /**
    * Evaluates a Lean 4 goal and optional proof script using the hybrid
    * `lean-analyzer` + AltProof route/tactic/legibility/cost pipeline
-   * (`SPEC-ALT-PROOF-DES`, `ALT_PROOF_SAIR_BRIDGE`).
+   * (`SPEC-ALT-PROOF-DES`, `ALT_PROOF_KERNEL_BRIDGE`).
    */
   analyzeAltProof(goalText: string, proofText: string = ""): AltProofAnalysisReport {
     return analyzeAltProofGoalAndBlock(this, goalText, proofText);
   }
 
   /**
+   * Loads a `proof-skills` / `lean-project.toml` JSON or TOML bundle into the
+   * attached `lean_analyzer.wasm` instance.
+   */
+  loadWasmResources(bundleTextOrBytes: string | Uint8Array): number {
+    return loadWasmResources(bundleTextOrBytes, this.wasmInstance);
+  }
+
+  /**
    * Runs `lean_analyzer.wasm` (`diagnoseLeanSourceWasm`) over a Lean 4 source string
    * and returns structured `WasmSourceDiagnostic` records covering all 4 soundness defects,
    * 8+ proof-fidelity defects (including `OVER_CONCRETE_FIXED_ARITY`, `UNANNOTATED_COLLECTION_LITERAL`,
-   * `HAVE_SUBGOAL_NAT_TRUNCATION`), and 37 SAIR optimization laws.
+   * `HAVE_SUBGOAL_NAT_TRUNCATION`), and 37 kernel optimization laws.
    */
   diagnoseSourceText(
     sourceText: string,
     profileMode: number | boolean = 1
   ): WasmSourceDiagnostic[] {
-    return diagnoseLeanSourceWasm(sourceText, profileMode);
+    return diagnoseLeanSourceWasm(sourceText, profileMode, this.wasmInstance);
   }
 }
 
@@ -1775,7 +1787,7 @@ export const ALTPROOF_ROUTE_TABLE: AltProofRoute[] = [
     matchShape: "exponential or unhoisted recursion with an equivalent closed-form or DP reduction",
     rewriteHint: "substitute algorithm class (e.g. in-place DP or structural sieve) and prove equivalence to spec",
     costHint: "highest kernel yield: 20-30x reduction in kernel steps / rfl time",
-    provenance: "SAIR Lean Kernel Challenge lanes (partition in-place DP S1/S1b, primecount sieve S6)"
+    provenance: "Kernel reduction lanes (partition in-place DP S1/S1b, primecount sieve S6)"
   },
   {
     id: "kernel-friendly-term-design",
@@ -1783,7 +1795,7 @@ export const ALTPROOF_ROUTE_TABLE: AltProofRoute[] = [
     matchShape: "structural recursion or helper calls with heavy defeq unfolding overhead",
     rewriteHint: "refactor to kernel-friendly primitives (structural Nat.rec, unrolled trial division, import-minimal path)",
     costHint: "high kernel yield: reduces defeq heartbeats and avoids WellFounded.fix traps",
-    provenance: "SAIR Lean Kernel Challenge lanes (primecount L1 structural trial division S5)"
+    provenance: "Kernel reduction lanes (primecount L1 structural trial division S5)"
   },
   {
     id: "constructive-decidable-reduction",
@@ -1799,7 +1811,7 @@ export const ALTPROOF_ROUTE_TABLE: AltProofRoute[] = [
     matchShape: "giant decimal nat_lit constants (>64 bits) or repeated closed shift-add/mask expressions inside Nat.rec/List.rec step lambdas",
     rewriteHint: "evaluate closed constant expressions to raw nat_lit at elaboration time via an elab 'eval_nat%' macro (import Lean has 0 exported Lean.* refs), or hoist into a closed top-level def C : Nat := <formula> with a := rfl spec bridge (cached in m_st->m_whnf after 1 evaluation per kernel invocation)",
     costHint: "eval_nat% gives 0 runtime instruction overhead (vs +160K/invocation for closed def C) and eliminates multi-hundred-digit magic literals",
-    provenance: "SAIR Lean Kernel Challenge C++ type_checker.cpp whnf/m_whnf audit (partition DerivedConstants eval_nat% vs partCplusSpec, sha256 shaPaddingSuffix)"
+    provenance: "Lean Kernel C++ type_checker.cpp whnf/m_whnf audit (partition DerivedConstants eval_nat% vs partCplusSpec, sha256 shaPaddingSuffix)"
   },
   {
     id: "gmp-swar-word-packing",
@@ -1807,7 +1819,7 @@ export const ALTPROOF_ROUTE_TABLE: AltProofRoute[] = [
     matchShape: "inner loops over fixed-width integer/boolean arrays or linear recurrences with bounded slot bit-width, or manually unrolled block trees",
     rewriteHint: "pack k lanes into a single b-bit GMP Nat word (Kronecker substitution / bitboard ANF) and use elaboration-time pre-unfolding (elab 'preunfold%' / 'unroll_top%') over binary-doubling combinators (t0..t6) to eliminate multi-thousand-line source inlining with 0 runtime unfold overhead",
     costHint: "15-30x kernel instruction reduction on convolution/bitboard loops; preunfold% matches manual inlining (12.72M vs 18.49M for runtime combinators) at 4.2x smaller source",
-    provenance: "SAIR Lean Kernel Challenge (partition Kronecker SWAR convolution, ca-rule110 4-gate ANF + preunfold% t0..t6 block tree, fib unroll_top%, sha256 512-bit schedule window)"
+    provenance: "Kernel reduction lanes (partition Kronecker SWAR convolution, ca-rule110 4-gate ANF + preunfold% t0..t6 block tree, fib unroll_top%, sha256 512-bit schedule window)"
   },
   {
     id: "bv_decide",
@@ -1850,12 +1862,12 @@ export const ALTPROOF_ROUTE_TABLE: AltProofRoute[] = [
     provenance: "lean-analyzer SOUND-04 NatZoneDomain::check_nat_sub_decreasing + FIDELITY-08"
   },
   {
-    id: "sair_decide",
+    id: "kernel_decide",
     family: "kernel-friendly-term-design",
     matchShape: "decidable Nat/Bool/Int equality or inequality on a strict 3-axiom kernel lane where Lean.ofReduceBool is forbidden",
-    rewriteHint: "close via sair_decide (first | rfl | decide +kernel | omega) without invoking native_decide or bv_decide",
+    rewriteHint: "close via kernel_decide (first | rfl | decide +kernel | omega) without invoking native_decide or bv_decide",
     costHint: "0 Lean.ofReduceBool axioms; direct WHNF or verified Presburger closure",
-    provenance: "Template_SairDecide.lean + SAIR 3-axiom contest gate"
+    provenance: "Template_KernelDecide.lean + 3-axiom kernel gate"
   },
   {
     id: "proof-carrying-codegen",
@@ -1901,7 +1913,7 @@ const ALTPROOF_RENDERABLE_PATTERNS: RegExp[] = [
   /^apply\s+\S/,
   /^have\s+\w+\s*:?=?\s*\S+/,
   /^(unfold|simp|simp_rw|rw|erw)\b/,
-  /^(linarith|nlinarith|omega|ring|ring_nf|field_simp|positivity|norm_num|rfl|exact\?|aesop|grind|decide|bv_decide|sair_decide|sum_congr_ring|calc_ring_sum|gcongr_pos|finset_nonneg|finset_mono|wellformed_tac|channel_fields|eqsat_rw|egg_rw|backchain|contra_direct|grind_close|push|alt_proof|elegance\?|bfs_elegance\?)\b/,
+  /^(linarith|nlinarith|omega|ring|ring_nf|field_simp|positivity|norm_num|rfl|exact\?|aesop|grind|decide|bv_decide|kernel_decide|sum_congr_ring|calc_ring_sum|gcongr_pos|finset_nonneg|finset_mono|wellformed_tac|channel_fields|eqsat_rw|egg_rw|backchain|contra_direct|grind_close|push|alt_proof|elegance\?|bfs_elegance\?)\b/,
   /^(constructor|refine|use|exists|intro|intros|induction|cases|rcases|obtain|fin_cases)\b/
 ];
 
@@ -2165,7 +2177,7 @@ export function analyzeAltProofGoalAndBlock(
         return features.hasFinsetMono || features.hasFinsetSum;
       case "induction-rescaling":
         return features.hasNatArith || features.hasWellFounded;
-      case "sair_decide":
+      case "kernel_decide":
         return features.hasIteOrDecide || features.hasNatArith;
       case "proof-carrying-codegen":
         return Boolean(features.hasBitVec);
@@ -2240,10 +2252,10 @@ export function analyzeAltProofGoalAndBlock(
       0.97
     );
   }
-  if (/\b(?:sair_decide|Lean\.ofReduceBool)\b/.test(combined) || /\bdecide[ \t]+\+kernel\b/.test(proof)) {
+  if (/\b(?:kernel_decide|Lean\.ofReduceBool)\b/.test(combined) || /\bdecide[ \t]+\+kernel\b/.test(proof)) {
     pushRec(
-      "sair_decide",
-      "sair_decide",
+      "kernel_decide",
+      "kernel_decide",
       "Strict 3-axiom kernel-clean decision macro (rfl | decide +kernel | omega) with zero Lean.ofReduceBool.",
       70,
       0.95
@@ -2506,6 +2518,21 @@ export function analyzeAltProofGoalAndBlock(
   };
 }
 
+export type DiagnosticEvidenceTier = "sound_static" | "heuristic_advisory";
+
+export function classifyWasmEvidenceTier(code: string): DiagnosticEvidenceTier {
+  const upper = String(code || "").toUpperCase();
+  if (
+    upper === "SOUND-01" ||
+    upper === "SOUND-02" ||
+    upper === "SOUND-03" ||
+    upper === "SOUND-04"
+  ) {
+    return "sound_static";
+  }
+  return "heuristic_advisory";
+}
+
 export interface WasmSourceDiagnostic {
   code: string;
   severity: number;
@@ -2513,7 +2540,406 @@ export interface WasmSourceDiagnostic {
   operator: string;
   summary: string;
   hint: string;
+  evidenceTier: DiagnosticEvidenceTier;
   altproofRoute?: string;
+}
+
+const wasmLoadedBundleCache = new WeakMap<object, string>();
+
+/**
+ * Loads a `proof-skills` / `lean-project.toml` JSON or raw TOML bundle into
+ * `lean_analyzer.wasm` via `lean_analyzer_load_resources_json`.
+ * Returns the total count of loaded routes, handbook goal shapes, error fixes,
+ * and custom tactics, or 0 if unavailable / invalid.
+ */
+export function loadWasmResources(
+  bundleTextOrBytes: string | Uint8Array,
+  wasmInstance?: WasmInstanceLike | null
+): number {
+  const inst = wasmInstance === undefined ? getDefaultWasmInstance() : wasmInstance;
+  const ex = inst?.exports;
+  const bytes =
+    typeof bundleTextOrBytes === "string"
+      ? new TextEncoder().encode(bundleTextOrBytes)
+      : bundleTextOrBytes;
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
+    return 0;
+  }
+  if (
+    ex &&
+    typeof ex.lean_analyzer_load_resources_json === "function" &&
+    ex.memory &&
+    typeof ex.lean_analyzer_get_scratch_ptr === "function" &&
+    typeof ex.lean_analyzer_get_scratch_len === "function"
+  ) {
+    const scratchPtr = ex.lean_analyzer_get_scratch_ptr() >>> 0;
+    const scratchLen = ex.lean_analyzer_get_scratch_len() >>> 0;
+    if (
+      scratchLen > 0 &&
+      bytes.length <= scratchLen &&
+      scratchPtr + bytes.length <= ex.memory.buffer.byteLength
+    ) {
+      new Uint8Array(ex.memory.buffer, scratchPtr, bytes.length).set(bytes);
+      const count = ex.lean_analyzer_load_resources_json(scratchPtr, bytes.length) >>> 0;
+      if (count > 0) {
+        const cacheKey =
+          typeof bundleTextOrBytes === "string"
+            ? bundleTextOrBytes
+            : Buffer.from(bytes).toString("base64");
+        wasmLoadedBundleCache.set(ex, cacheKey);
+      }
+      return count;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Returns the number of resource entries currently loaded into `lean_analyzer.wasm`.
+ */
+export function getLoadedWasmResourceCount(
+  wasmInstance?: WasmInstanceLike | null
+): number {
+  const inst = wasmInstance === undefined ? getDefaultWasmInstance() : wasmInstance;
+  const ex = inst?.exports;
+  if (ex && typeof ex.lean_analyzer_get_loaded_resource_count === "function") {
+    return ex.lean_analyzer_get_loaded_resource_count() >>> 0;
+  }
+  return 0;
+}
+
+export interface LeanProjectTomlConfig {
+  profile?: string;
+  noGrind: boolean;
+  extraDirs: string[];
+}
+
+function stripTomlComment(line: string): string {
+  let inDouble = false;
+  let inSingle = false;
+  let out = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "\\" && inDouble && i + 1 < line.length) {
+      out += ch + line[++i];
+      continue;
+    }
+    if (ch === '"' && !inSingle) inDouble = !inDouble;
+    else if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === "#" && !inDouble && !inSingle) break;
+    out += ch;
+  }
+  return out.trim();
+}
+
+function bracketDepthToml(s: string): number {
+  let depth = 0;
+  let inDouble = false;
+  let inSingle = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\" && inDouble) {
+      i++;
+      continue;
+    }
+    if (ch === '"' && !inSingle) inDouble = !inDouble;
+    else if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (!inDouble && !inSingle) {
+      if (ch === "[") depth++;
+      else if (ch === "]") depth--;
+    }
+  }
+  return depth;
+}
+
+function unquoteTomlScalar(raw: string): string {
+  const t = raw.trim();
+  if (t.length >= 2 && ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'")))) {
+    const inner = t.slice(1, -1);
+    if (t.startsWith('"')) {
+      return inner
+        .replace(/\\"/g, '"')
+        .replace(/\\\\/g, "\\")
+        .replace(/\\n/g, "\n")
+        .replace(/\\t/g, "\t");
+    }
+    return inner;
+  }
+  return t;
+}
+
+function parseTomlStringList(raw: string): string[] {
+  const t = raw.trim();
+  if (!t.startsWith("[")) return [];
+  const end = t.lastIndexOf("]");
+  const body = end > 0 ? t.slice(1, end) : t.slice(1);
+  const items: string[] = [];
+  let cur = "";
+  let inDouble = false;
+  let inSingle = false;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === "\\" && inDouble && i + 1 < body.length) {
+      cur += ch + body[++i];
+      continue;
+    }
+    if (ch === '"' && !inSingle) inDouble = !inDouble;
+    else if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === "," && !inDouble && !inSingle) {
+      const v = unquoteTomlScalar(cur);
+      if (v.length > 0) items.push(v);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  const tail = unquoteTomlScalar(cur);
+  if (tail.length > 0) items.push(tail);
+  return items;
+}
+
+/**
+ * Discovers the nearest `lean-project.toml` or `.lean-analyzer.toml` walking up
+ * at most 8 parent directories from `startPathOrDir` (or uses `explicitConfigPath`).
+ */
+export function discoverLeanProjectConfig(
+  startPathOrDir: string,
+  explicitConfigPath?: string
+): { configPath: string; configText: string } | null {
+  let startDir = path.resolve(startPathOrDir || ".");
+  try {
+    if (fs.existsSync(startDir) && fs.statSync(startDir).isFile()) {
+      startDir = path.dirname(startDir);
+    }
+  } catch {
+    // keep resolved path
+  }
+
+  if (explicitConfigPath && explicitConfigPath.trim().length > 0) {
+    const trimmed = explicitConfigPath.trim();
+    const candidates = path.isAbsolute(trimmed)
+      ? [trimmed]
+      : [path.resolve(startDir, trimmed), path.resolve(trimmed)];
+    for (const cand of candidates) {
+      try {
+        if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+          return {
+            configPath: cand,
+            configText: fs.readFileSync(cand, "utf-8"),
+          };
+        }
+      } catch {
+        // ignore unreadable candidate
+      }
+    }
+    return null;
+  }
+
+  let cur: string | null = startDir;
+  for (let depth = 0; depth < 8 && cur; depth++) {
+    for (const cfgName of ["lean-project.toml", ".lean-analyzer.toml"]) {
+      const cand = path.join(cur, cfgName);
+      try {
+        if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+          return {
+            configPath: cand,
+            configText: fs.readFileSync(cand, "utf-8"),
+          };
+        }
+      } catch {
+        // ignore unreadable candidate
+      }
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+/**
+ * Parses `lean-project.toml` / `.lean-analyzer.toml` fields relevant to WASM
+ * proof-fidelity and AutoSlim configuration (`[rules]`, `[profile]`, `[lint]`, `[kernel]`).
+ */
+export function parseLeanProjectTomlConfig(
+  tomlText: string,
+  configDir?: string
+): LeanProjectTomlConfig {
+  let section = "";
+  let rulesProfile: string | undefined;
+  let defaultProfile: string | undefined;
+  let noGrind = false;
+  const extraDirs: string[] = [];
+
+  const lines = tomlText.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = stripTomlComment(lines[i]);
+    if (!line) continue;
+    const arrSec = line.match(/^\[\[([^\]]+)\]\]$/);
+    if (arrSec) {
+      section = arrSec[1].trim().toLowerCase();
+      continue;
+    }
+    const sec = line.match(/^\[([^\]]+)\]$/);
+    if (sec) {
+      section = sec[1].trim().toLowerCase();
+      continue;
+    }
+    const kv = line.match(/^([A-Za-z0-9_.-]+|"[^"]+"|'[^']+')\s*=\s*(.*)$/);
+    if (!kv) continue;
+    const key = unquoteTomlScalar(kv[1]).toLowerCase();
+    let rawVal = kv[2].trim();
+    while (bracketDepthToml(rawVal) > 0 && i + 1 < lines.length) {
+      rawVal += " " + stripTomlComment(lines[++i]);
+    }
+    const valStr = unquoteTomlScalar(rawVal);
+
+    if (section === "rules") {
+      if (key === "profile" || key === "default" || key === "default_profile") {
+        if (valStr) rulesProfile = valStr.toLowerCase();
+      } else if (key === "no_grind" || key === "forbid_grind") {
+        if (/^true$/i.test(valStr)) noGrind = true;
+        else if (/^false$/i.test(valStr)) noGrind = false;
+      } else if (key === "extra_dirs" || key === "dirs") {
+        for (const d of parseTomlStringList(rawVal)) {
+          if (!extraDirs.includes(d)) extraDirs.push(d);
+        }
+      }
+    } else if (section === "profile" || section === "lint") {
+      if (key === "default" || key === "profile" || key === "default_profile") {
+        if (valStr) defaultProfile = valStr.toLowerCase();
+      }
+    } else if (
+      section === "kernel" ||
+      section === "kernel.profile" ||
+      section === "kernel.limits" ||
+      section === "kernel.caps" ||
+      section === "limits" ||
+      section === "caps"
+    ) {
+      if (key === "enabled") {
+        defaultProfile = /^true$/i.test(valStr) ? "kernel" : "default";
+      } else if (key === "profile" || key === "default" || key === "default_profile") {
+        if (valStr) defaultProfile = valStr.toLowerCase();
+      }
+    }
+  }
+
+  if (configDir && extraDirs.length > 0 && !noGrind) {
+    for (const rel of extraDirs) {
+      const dirPath = path.isAbsolute(rel) ? rel : path.resolve(configDir, rel);
+      try {
+        if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) continue;
+        const files = fs.readdirSync(dirPath).sort();
+        for (const fname of files) {
+          if (!fname.endsWith(".yml") && !fname.endsWith(".yaml")) continue;
+          const full = path.join(dirPath, fname);
+          const txt = fs.readFileSync(full, "utf-8");
+          if (
+            fname.toLowerCase().includes("no-grind") ||
+            txt.includes("no-grind") ||
+            txt.includes("forbids grind")
+          ) {
+            noGrind = true;
+          }
+        }
+      } catch {
+        // ignore unreadable extra_dirs
+      }
+    }
+  }
+
+  return {
+    profile: rulesProfile ?? defaultProfile,
+    noGrind,
+    extraDirs,
+  };
+}
+
+/**
+ * Synchronizes the WASM `ProofSkillsRegistry` with the project's `lean-project.toml`
+ * (or resets it to defaults via `"{}"` when no config exists).
+ */
+export function syncWasmProjectConfig(
+  startPathOrDir?: string,
+  explicitConfigPath?: string,
+  wasmInstance?: WasmInstanceLike | null
+): { configPath: string | null; noGrind: boolean; profile?: string; loadedEntries: number; warning?: string } {
+  const inst = wasmInstance === undefined ? getDefaultWasmInstance() : wasmInstance;
+  const ex = inst?.exports;
+  if (!inst || !ex) {
+    return { configPath: null, noGrind: false, loadedEntries: 0 };
+  }
+
+  const found =
+    startPathOrDir || explicitConfigPath
+      ? discoverLeanProjectConfig(startPathOrDir || ".", explicitConfigPath)
+      : null;
+
+  let rawBundle = "{}";
+  let parsed: LeanProjectTomlConfig = { noGrind: false, extraDirs: [] };
+  if (found) {
+    parsed = parseLeanProjectTomlConfig(found.configText, path.dirname(found.configPath));
+    rawBundle = found.configText;
+    if (
+      parsed.noGrind &&
+      !/^\s*(?:no_grind|forbid_grind)\s*=\s*true\b/im.test(rawBundle)
+    ) {
+      rawBundle = `${rawBundle.trimEnd()}\n\n[rules]\nno_grind = true\n`;
+    }
+  }
+
+  const cacheKey = found ? `${found.configPath}\0${rawBundle}` : "{}";
+  if (wasmLoadedBundleCache.get(ex) !== cacheKey) {
+    const count = loadWasmResources(rawBundle, inst);
+    if (count > 0) {
+      wasmLoadedBundleCache.set(ex, cacheKey);
+      return {
+        configPath: found?.configPath ?? null,
+        noGrind: parsed.noGrind,
+        profile: parsed.profile,
+        loadedEntries: count,
+      };
+    }
+    if (found) {
+      const scratchLen =
+        typeof ex.lean_analyzer_get_scratch_len === "function"
+          ? (ex.lean_analyzer_get_scratch_len() >>> 0)
+          : 0;
+      const bundleBytes = Buffer.byteLength(rawBundle, "utf-8");
+      const reason =
+        scratchLen > 0 && bundleBytes > scratchLen
+          ? `WASM resource bundle exceeds scratch buffer (${bundleBytes} > ${scratchLen} bytes)`
+          : "WASM resource loader unavailable or rejected bundle";
+      // Fail closed: reset any previously loaded project config to compiled defaults,
+      // and never poison wasmLoadedBundleCache with the failed cacheKey.
+      loadWasmResources("{}", inst);
+      if (wasmLoadedBundleCache.get(ex) === cacheKey) {
+        wasmLoadedBundleCache.delete(ex);
+      }
+      return {
+        configPath: found.configPath,
+        noGrind: parsed.noGrind,
+        profile: parsed.profile,
+        loadedEntries: 0,
+        warning: `${reason} for ${found.configPath}`,
+      };
+    }
+    wasmLoadedBundleCache.delete(ex);
+    return {
+      configPath: null,
+      noGrind: parsed.noGrind,
+      profile: parsed.profile,
+      loadedEntries: 0,
+      warning: "WASM resource loader unavailable or rejected default reset",
+    };
+  }
+  return {
+    configPath: found?.configPath ?? null,
+    noGrind: parsed.noGrind,
+    profile: parsed.profile,
+    loadedEntries: getLoadedWasmResourceCount(inst),
+  };
 }
 
 /**
@@ -2525,7 +2951,7 @@ export function diagnoseLeanSourceWasm(
   profileMode: number | boolean = 1,
   wasmInstance?: WasmInstanceLike | null
 ): WasmSourceDiagnostic[] {
-  const inst = wasmInstance ?? getDefaultWasmInstance();
+  const inst = wasmInstance === undefined ? getDefaultWasmInstance() : wasmInstance;
   const ex = inst?.exports;
   if (
     !ex ||
@@ -2577,6 +3003,7 @@ export function diagnoseLeanSourceWasm(
       operator,
       summary,
       hint,
+      evidenceTier: classifyWasmEvidenceTier(code),
       ...(altproofRoute ? { altproofRoute } : {}),
     });
   }

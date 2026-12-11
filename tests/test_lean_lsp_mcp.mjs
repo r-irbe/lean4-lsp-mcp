@@ -98,15 +98,16 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
     });
     assert(listRes && Array.isArray(listRes.result.tools), "tools list is array");
     const toolNames = listRes.result.tools.map(t => t.name);
-    assert.strictEqual(toolNames.length, 26, "Exposes 26 canonical tools including autoslim and the three graph engines");
+    assert.strictEqual(toolNames.length, 33, "Exposes 33 canonical tools including interactive Lean tooling and lean_build");
 
     const expectedTools = [
         "lean_goal", "lean_search", "lean_blueprint", "lean_metrics", "lean_ffi", "lean_exec", "lean_resync",
-        "lean_lookup_symbol", "lean_module_hierarchy", "lean_axiom_closure", "lean_navigate", "lean_diagnostics",
+        "lean_lookup_symbol", "lean_module_hierarchy", "lean_axiom_closure", "lean_navigate", "lean_file_outline",
+        "lean_code_actions", "lean_get_widgets", "lean_get_widget_source", "lean_hammer_premise", "lean_build", "lean_diagnostics",
         "lean_server_status", "lean_decl_references", "lean_counterexample_search",
         "lean_multi_attempt", "lean_repair_proof", "lean_minimal_hypotheses",
         "lean_profile_proof", "lean_skill_dispatch", "lean_theorem_preflight", "lean_autoslim", "lean_tree_shake",
-        "lean_cone_query", "lean_proof_clones", "lean_kernel_whnf_hotspots"
+        "lean_cone_query", "lean_proof_clones", "lean_kernel_whnf_hotspots", "lean_superopt_replay"
     ];
     for (const t of expectedTools) {
         assert(toolNames.includes(t), `Includes canonical tool: ${t}`);
@@ -128,40 +129,28 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
     const unbacked = toolNames.filter(n => !caseNames.has(n));
     assert.deepStrictEqual(unbacked, [], 'every advertised tool must have an executeTool case');
 
-    // Consolidated lean_search: graph source (Kuzu)
-    const callKuzu = await server.handleMessage({
-        jsonrpc: "2.0",
-        id: 3,
-        method: "tools/call",
-        params: {
-            name: "lean_search",
-            arguments: { query: "inductive proof", source: "graph", limit: 5 },
-        },
-    });
-    assert(callKuzu && callKuzu.result && !callKuzu.result.isError, "Kuzu graph search succeeds");
-    assert(callKuzu.result.content[0].text.includes("Section:"), "Kuzu graph returns indexed section results");
-
-    // Consolidated lean_blueprint: graph_neighborhood (Kuzu)
-    const callKuzuNeigh = await server.handleMessage({
-        jsonrpc: "2.0",
-        id: 4,
-        method: "tools/call",
-        params: {
-            name: "lean_blueprint",
-            arguments: { action: "graph_neighborhood", sectionId: "COQART s13.1 p1" },
-        },
-    });
-    assert(callKuzuNeigh && callKuzuNeigh.result && !callKuzuNeigh.result.isError, "Kuzu graph neighborhood succeeds");
-    assert(callKuzuNeigh.result.content[0].text.includes("Neighborhood:"), "Kuzu neighborhood returns formatted section");
-
-    // Federated Kuzu configuration and concept indexing assertions
-    const fedConfig = server.kuzuGraph.getFederatedConfig();
-    if (fedConfig) {
-        assert(Array.isArray(fedConfig.databases), "Federation config exposes databases array");
-        assert(fedConfig.databases.some(d => d.scope === "public_prover"), "Exposes public_prover scope");
+    // Protocol behavior when an explicit graph archive cannot be loaded.
+    // Browsing a configured graph is covered by the synthetic ZIP in test_mcp_upgrades.
+    const previousGraph = server.kuzuGraph;
+    const { KuzuKnowledgeGraph } = await import("../src/kuzu_graph.ts");
+    const missingGraphDir = fs.mkdtempSync(path.join(os.tmpdir(), "missing-graph-"));
+    try {
+        server.kuzuGraph = new KuzuKnowledgeGraph(path.join(missingGraphDir, "missing.kz"));
+        for (const [name, args] of [
+            ["lean_search", { query: "induction", source: "graph" }],
+            ["lean_blueprint", { action: "graph_neighborhood", sectionId: "example" }],
+        ]) {
+            const response = await server.handleMessage({
+                jsonrpc: "2.0", id: 3, method: "tools/call",
+                params: { name, arguments: args },
+            });
+            assert(response && response.result && !response.result.isError);
+            assert.match(response.result.content[0].text, /configured Kuzu archive could not be loaded/);
+        }
+    } finally {
+        server.kuzuGraph = previousGraph;
+        fs.rmSync(missingGraphDir, { recursive: true, force: true });
     }
-    const concepts = server.kuzuGraph.searchConcepts("induction", 3);
-    assert(Array.isArray(concepts), "searchConcepts returns array");
 
     // Consolidated lean_search: ontology source
     const callOnto = await server.handleMessage({
@@ -363,47 +352,23 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
     assert(resolved !== null, "Resolved package for pkg-a file");
     assert.strictEqual(resolved.name, "pkg-a", "Package name matches pkg-a");
 
-    // Test global build lock detection. NOTE: this path is REAL and
-    // shared with live tooling (the concurrent session's builds use the
-    // same file). Save any existing lock, write ours, and restore theirs
-    // only when our own write is still in place - a concurrent writer
-    // always wins the file, never our restore. If a concurrent writer
-    // replaced the lock between our write and the check, the guard still
-    // detected an active build; assert the tolerant contract then.
-    const testGlobalLock = "/dev/shm/lean_global_workspace.lock";
-    let priorLock = null;
-    try { priorLock = fs.readFileSync(testGlobalLock, "utf-8"); } catch {}
-    const lockInfo = {
-        pid: process.pid,
-        packageName: "pkg-a",
-        acquiredAt: Date.now(),
-        ttlMs: 60000,
-    };
-    fs.writeFileSync(testGlobalLock, JSON.stringify(lockInfo));
-
-    const status = LakeBuildGuard.checkLock(testWs);
-    assert.strictEqual(status.isLocked, true, "Global workspace lock detected");
-    let oursStill = true;
+    const lockName = "lean_global_workspace.lock";
+    const tempLock = path.join(os.tmpdir(), lockName);
+    const lockPaths = LakeBuildGuard.getGlobalWorkspaceLockPaths();
+    const expected = process.platform === "linux"
+        ? ["/dev/shm/lean_global_workspace.lock", tempLock]
+        : [tempLock];
+    assert.deepStrictEqual(lockPaths, expected);
+    const testGlobalLock = path.join(testWs, lockName);
     try {
-        oursStill = JSON.parse(fs.readFileSync(testGlobalLock, "utf-8")).pid === process.pid;
-    } catch { oursStill = false; }
-    if (oursStill) {
+        fs.writeFileSync(testGlobalLock, JSON.stringify({ pid: process.pid, packageName: "pkg-a" }));
+        const status = LakeBuildGuard.checkLock(testWs, [testGlobalLock]);
+        assert.strictEqual(status.isLocked, true, "Global workspace lock detected");
         assert.strictEqual(status.source, "global_workspace_lock", "Source is global_workspace_lock");
         assert(status.detail && status.detail.includes("pkg-a"), "Detail mentions active package");
-    } else {
-        // a concurrent writer won the shared path mid-test; the guard's
-        // detection still fired on a live source
-        assert(["global_workspace_lock", "process_table"].includes(status.source),
-            "Concurrent lock race: an active build is still detected");
+    } finally {
+        fs.rmSync(testWs, { recursive: true, force: true });
     }
-
-    if (oursStill) {
-        try {
-            if (priorLock !== null) fs.writeFileSync(testGlobalLock, priorLock);
-            else fs.unlinkSync(testGlobalLock);
-        } catch {}
-    }
-    fs.rmSync(testWs, { recursive: true, force: true });
     console.log("  - MultiPackageWorkspaceCoordinator: PASS (packages=" + count + ")");
 }
 
@@ -457,8 +422,9 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
         if (prevEnv === undefined) delete process.env.KUZU_DB_PATH;
         else process.env.KUZU_DB_PATH = prevEnv;
     }
-    const kgOpt = new KuzuKnowledgeGraph({ dbPath: "/tmp/custom-opt-kuzu" });
-    assert.strictEqual(kgOpt.dbPath, "/tmp/custom-opt-kuzu", "options.dbPath configures dbPath");
+    const optionDbPath = path.join(os.tmpdir(), "custom-opt-kuzu");
+    const kgOpt = new KuzuKnowledgeGraph({ dbPath: optionDbPath });
+    assert.strictEqual(kgOpt.dbPath, optionDbPath, "options.dbPath configures dbPath");
     console.log("  - KuzuKnowledgeGraph (parameterized & env-configured dbPath): PASS");
 }
 
@@ -510,7 +476,7 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
 
         // Check the executable AltProof routes against the same proof shapes as the CLI.
         const parityCases = [
-            ["\u22a2 (17 : Nat) % 3 = 2", "by decide +kernel", ["sair_decide"]],
+            ["\u22a2 (17 : Nat) % 3 = 2", "by decide +kernel", ["kernel_decide"]],
             ["a b c : Alpha\nhab : a = b\nhbc : b = c\n\u22a2 f a = f c", "by rw [hab, hbc]", ["eqsat_rw"]],
             ["p q r : Prop\nhp : p\nhpq : p \u2192 q\nhqr : q \u2192 r\n\u22a2 r", "by apply hqr; apply hpq; exact hp", ["backchain", "solve_by_elim"]],
             ["x : Nat\n\u22a2 x = x", "by rfl", []],
@@ -520,6 +486,83 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
                 target: "altproof", goal, proof, format: "json",
             }));
             assert.deepEqual(report.recommendations.map(({ tactic }) => tactic), expected, proof);
+        }
+
+        const scopeDir = fs.mkdtempSync(path.join(os.tmpdir(), "altproof-scope-"));
+        try {
+            const filePath = path.join(scopeDir, "Scope.lean");
+            const proof = "  List.mem_cons_self";
+            const later = [
+                "/-- False and later case arms are not evidence about the previous declaration. -/",
+                "@[simp]",
+                "private theorem later (h : False) : False := by",
+                "  cases true with",
+                "  | false => exact h",
+                "  | true => exact h",
+            ];
+            fs.writeFileSync(filePath, [
+                "theorem scopeFixture (x : Nat) (xs : List Nat) : x \u2208 x :: xs :=",
+                proof,
+                ...later,
+            ].join("\n"));
+            const advise = (args) => server.executeTool("lean_altproof", {
+                goal: "x \u2208 x :: xs", format: "json", ...args,
+            }).then(JSON.parse);
+            const scoped = await advise({ filePath, line: 2 });
+            const isolated = await advise({ proof });
+            assert.equal(scoped.features.hasAbs, false, "Adjacent case arms do not produce an absolute-value feature");
+            assert.equal(scoped.features.hasNegOrContra, false, "Adjacent declarations and docstrings do not produce contradiction features");
+            assert.deepEqual(scoped, isolated, "A source-backed request matches the isolated proof");
+            const sourceArgs = { filePath, line: 2, goal: "x \u2208 x :: xs", format: "json" };
+            assert.deepEqual(JSON.parse(await server.executeTool("lean_goal", { ...sourceArgs, target: "altproof" })), isolated);
+            assert.deepEqual(JSON.parse(await server.executeTool("lean_metrics", { ...sourceArgs, action: "altproof" })), isolated);
+
+            const structuralRules = [
+                ["macro_rules", "  | `(scope_probe) => `(#check (fun h : False => h))"],
+                ["elab_rules : command", "  | `(scope_probe) => do elabCommand (\u2190 `(#check (fun h : False => h)))"],
+            ];
+            const ruleReports = [];
+            for (const [command, arm] of structuralRules) {
+                const fixture = ["import Lean", "open Lean Elab Command", 'syntax "scope_probe" : command',
+                    "theorem scopeFixture (x : Nat) (xs : List Nat) : x \u2208 x :: xs :=", proof, command, arm];
+                fs.writeFileSync(filePath, fixture.join("\n"));
+                ruleReports.push([command, await advise({ filePath, line: 5 })]);
+            }
+            assert.deepEqual(ruleReports, structuralRules.map(([command]) => [command, isolated]),
+                "Adjacent macro and elaborator rule bodies do not affect the proof report");
+
+            const localArms = [
+                "    cases b with",
+                "    /- comment",
+                "private theorem phantom : True := by",
+                "    -/",
+                "    | false => rfl",
+                "    | true => rfl",
+            ];
+            fs.writeFileSync(filePath, [
+                "namespace Example",
+                "  theorem scopeFixture (b : Bool) : b = b := by",
+                ...localArms,
+                ...later.map((line) => "  " + line),
+                "end Example",
+            ].join("\r\n"));
+            assert.deepEqual(await advise({ filePath, line: 3 }), await advise({ proof: localArms.join("\n") }),
+                "Indented declarations preserve real local case arms and ignore command-shaped block comment text");
+            const override = "by bv_decide";
+            assert.deepEqual(await advise({ filePath, line: 3, proof: override }), await advise({ proof: override }),
+                "Explicit proof overrides the source window");
+
+            const arrayBody = ["def scopeFixture : Array Nat :=", "#[3]"].join("\n");
+            fs.writeFileSync(filePath, arrayBody + "\n#check (fun h : False => h)\n");
+            assert.deepEqual(await advise({ filePath, line: 1 }), await advise({ proof: arrayBody }),
+                "An array literal continues the declaration, and a following hash command stops it");
+
+            const stringBody = ['def scopeFixture : String := "first', "private theorem phantom", 'last"'].join("\n");
+            fs.writeFileSync(filePath, stringBody + "\n#check (fun h : False => h)\n");
+            assert.deepEqual(await advise({ filePath, line: 1 }), await advise({ proof: stringBody }),
+                "Masked multiline string lines remain part of the original declaration");
+        } finally {
+            fs.rmSync(scopeDir, { recursive: true, force: true });
         }
 
         // 10c. Multiline LSP goal turnstile isolation (hypotheses before |- do not bleed into target conclusion)
@@ -602,12 +645,15 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
         fs.utimesSync(distIndex, future, future);
     }
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bin-entry-"));
+    let child;
+    let closed;
     try {
-        const child = spawnChild(process.execPath, [binPath], {
+        child = spawnChild(process.execPath, [binPath], {
             cwd: tmp,
             env: { ...process.env, LEAN_SHM_PATH: path.join(tmp, "bin.shm"), NODE_NO_WARNINGS: "1" },
             stdio: ["pipe", "pipe", "pipe"]
         });
+        closed = new Promise((resolve) => child.once("close", resolve));
         const reply = await new Promise((resolve, reject) => {
             const t = setTimeout(() => reject(new Error("bin/lean-lsp-mcp.js timed out on initialize")), 5000);
             let outBuf = "";
@@ -624,13 +670,23 @@ console.log("=== Testing lean4-lsp-mcp Suite ===");
                 clearTimeout(t);
                 reject(new Error(`bin/lean-lsp-mcp.js exited early with code ${code}`));
             });
+            child.once("error", (error) => {
+                clearTimeout(t);
+                reject(error);
+            });
             child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n");
         });
-        assert.strictEqual(reply.result.serverInfo.version, "0.7.0", "bin/lean-lsp-mcp.js starts stdio server via dist/index.js");
+        const pkgVersion = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")).version;
+        assert.strictEqual(reply.result.serverInfo.version, pkgVersion, "bin/lean-lsp-mcp.js starts stdio server via dist/index.js");
         child.stdin.end();
         child.kill("SIGTERM");
         console.log("  - bin/lean-lsp-mcp.js stdio entrypoint (fresh dist/index.js): PASS");
     } finally {
+        if (child) {
+            child.stdin.destroy();
+            child.kill("SIGTERM");
+            await closed;
+        }
         fs.rmSync(tmp, { recursive: true, force: true });
     }
 }
