@@ -1565,6 +1565,104 @@ export function profileLeanProof(
  * Helper for `lean_theorem_preflight`: combines static `lean-analyzer` diagnostics,
  * `altproof` route advice, and `similar_proofs` BM25 retrieval in one structured payload.
  */
+const preflightIdentifier = "(?:«[^»\\r\\n]+»|[\\p{L}\\p{Nl}_][\\p{L}\\p{M}\\p{N}_'!?]*)";
+const preflightName = preflightIdentifier + "(?:\\." + preflightIdentifier + ")*";
+const preflightTheorem = new RegExp(
+  "^(?:@\\[[^\\r\\n]*?\\][ \\t]*)*(?:(?:private|protected|public|scoped|noncomputable|unsafe)[ \\t]+)*" +
+  "(?:theorem|lemma)[ \\t]+(" + preflightName + ")", "u"
+);
+const preflightScope = new RegExp(
+  "^(namespace|section|mutual|end)\\b(?:[ \\t]+(" + preflightName + "))?", "u"
+);
+const preflightNameParts = new RegExp(preflightIdentifier, "gu");
+const preflightPeer = /^(?:@\[[^\r\n]*?\][ \t]*)*(?:(?:private|protected|public|scoped|noncomputable|unsafe|partial|local)[ \t]+)*(?:theorem|lemma|example|def|abbrev|opaque|instance|structure|class|inductive|coinductive|axiom)\b/;
+const preflightDirective = /^(?:@\[|#|(?:namespace|section|mutual|end|open|set_option|attribute|variable|universes?|include|omit|syntax|macro|macro_rules|elab|elab_rules|deriving|export|initialize|builtin_initialize|notation|infix[lr]?|prefix|postfix)\b)/;
+const preflightSyntaxTokens = /«[^»\r\n]+»|(?<![\p{L}\p{M}\p{N}_'])'(?:\\.|[^'\\\r\n])'|[([{⦃⟨]|[)\]}⦄⟩]|:=|\b(?:let|by)\b/gu;
+
+function preflightBracketDelta(token: string): number {
+  if (token in BINDER_CLOSE_MAP || token === "⟨") return 1;
+  return /^[)\]}⦄⟩]$/.test(token) ? -1 : 0;
+}
+
+function findPreflightTheorem(source: string, requestedName: string) {
+  const code = tokenizeLeanCommentsAndStrings(source).map(({ kind, text }) => {
+    if (kind === "code") return text;
+    const spaces = text.replace(/[^\r\n]/g, " ");
+    return kind === "string" && text.length >= 2 ? '"' + spaces.slice(1, -1) + '"' : spaces;
+  }).join("");
+  const lines = code.split("\n");
+  const offsets = [0];
+  const scopes: string[] = [];
+  const candidates: Array<{ name: string; line: number; headerOffset: number }> = [];
+  const boundaries: Array<{ line: number; indent: number; declaration: boolean }> = [];
+  const qualified = (requestedName.match(preflightNameParts)?.length ?? 0) > 1;
+  const requested = requestedName.replace(/^_root_\./, "");
+  let depth = 0;
+  for (const [line, text] of lines.entries()) {
+    offsets.push(offsets[line] + text.length + 1);
+    const insideBrackets = depth > 0;
+    for (const [token] of text.matchAll(preflightSyntaxTokens)) {
+      depth = Math.max(0, depth + preflightBracketDelta(token));
+    }
+    if (insideBrackets) continue;
+    const command = text.trimStart();
+    const indent = text.length - command.length;
+    const peerDeclaration = preflightPeer.test(command);
+    if (peerDeclaration || preflightDirective.test(command)) {
+      boundaries.push({ line, indent, declaration: peerDeclaration });
+    }
+    const scope = preflightScope.exec(command);
+    if (scope) {
+      if (scope[1] === "end") scopes.pop();
+      else scopes.push(scope[1] === "namespace" ? scope[2] ?? "" : "");
+      continue;
+    }
+    const head = preflightTheorem.exec(command);
+    if (!head) continue;
+    const [prefix, authoredName] = head;
+    const name = authoredName.startsWith("_root_.")
+      ? authoredName.slice("_root_.".length)
+      : [...scopes.filter(Boolean), authoredName].join(".");
+    const bareName = authoredName.match(preflightNameParts)?.at(-1);
+    if (qualified ? name === requested : bareName === requested) {
+      candidates.push({ name, line, headerOffset: indent + prefix.length });
+    }
+  }
+  if (candidates.length !== 1) {
+    return { status: candidates.length === 0 ? "missing" as const : "ambiguous" as const,
+      candidates: candidates.map(({ name, line }) => ({ name, line: line + 1 })) };
+  }
+
+  const [{ name, line, headerOffset }] = candidates;
+  const indent = lines[line].search(/\S/);
+  const next = boundaries.find((boundary) => boundary.line > line && (boundary.declaration || boundary.indent <= indent));
+  let lastLine = (next?.line ?? lines.length) - 1;
+  while (lastLine > line && !lines[lastLine].trim()) lastLine--;
+  const start = offsets[line];
+  const end = offsets[lastLine] + lines[lastLine].length;
+  const signatureAndProof = code.slice(start + headerOffset, end);
+  const details = { name, line: line + 1, endLine: lastLine + 1 };
+
+  // Tokens in comments and strings have already been masked. Ignore assignments
+  // inside binders, quoted identifiers and parenthesized terms.
+  depth = 0;
+  for (const token of signatureAndProof.matchAll(preflightSyntaxTokens)) {
+    const text = token[0];
+    depth += preflightBracketDelta(text);
+    if (text === ":=" && depth === 0) {
+      const { binderSection, returnSection } = splitDeclarationBinderAndReturn(signatureAndProof.slice(0, token.index));
+      const target = returnSection.slice(1).trim();
+      const proof = signatureAndProof.slice(token.index + 2).trim().replace(/^by\b\s*/, "");
+      if (target && proof) return {
+        status: "available" as const, ...details, raw: source.slice(start, end),
+        goal: [binderSection.trim(), "|- " + target].filter(Boolean).join("\n"), proof,
+      };
+      break;
+    } else if (depth === 0 && (text === "let" || text === "by")) break;
+  }
+  return { status: "unsupported" as const, ...details };
+}
+
 export function buildTheoremPreflightStatic(
   projectRoot: string,
   absFilePath: string,
@@ -1613,11 +1711,11 @@ export function buildTheoremPreflightStatic(
       // ignore unreadable sibling files
     }
   }
-  const similarProofs = retrieveSimilarProofsBM25(
-    `${theoremName} ${declSlice}`,
+  const similarProofs = declaration.status === "available" ? retrieveSimilarProofsBM25(
+    declaration.raw,
     corpusDocs,
     5
-  );
+  ) : [];
 
   return JSON.stringify(
     {
@@ -1627,10 +1725,13 @@ export function buildTheoremPreflightStatic(
       proofFidelityDiagnostics: thmDiags,
       kernelDiagnosticsCount: fidelityReport.kernelDiagnostics.length,
       altProofAdvisor: {
-        bestTactic: altProof.bestTactic,
-        bestEstimatedHeartbeats: altProof.bestEstimatedHeartbeats,
-        recommendations: altProof.recommendations.slice(0, 4),
-        relevantRoutes: altProof.relevantRoutes.slice(0, 3),
+        status: declaration.status,
+        ...("line" in declaration ? { declaration: { name: declaration.name, line: declaration.line } } : {}),
+        ...("candidates" in declaration ? { candidates: declaration.candidates } : {}),
+        bestTactic: altProof?.bestTactic ?? null,
+        bestEstimatedHeartbeats: altProof?.bestEstimatedHeartbeats ?? 0,
+        recommendations: altProof?.recommendations.slice(0, 4) ?? [],
+        relevantRoutes: altProof?.relevantRoutes.slice(0, 3) ?? [],
       },
       similarProofs: similarProofs.map((sp) => ({
         theoremName: sp.theoremName,
