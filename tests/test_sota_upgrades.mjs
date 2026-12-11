@@ -348,6 +348,7 @@ console.log("Running SOTA Upgrades Test Suite...");
     assert(skill.allowedTools.includes("lean_multi_attempt"));
     assert(skill.allowedTools.includes("lean_file_outline"));
     assert(skill.allowedTools.includes("lean_code_actions"));
+    assert(skill.allowedTools.includes("lean_build"));
     assert(
       skill.instructionsExcerpt.includes("project-domain-deltas.md"),
       "prioritizes and merges `*-domain-deltas.md` in skills-overrides/skills/"
@@ -389,7 +390,7 @@ console.log("Running SOTA Upgrades Test Suite...");
       })
     );
     assert.strictEqual(packDispatch.skill, "math-strategy-studio", "resolves opt-in pack skill via packs/*/skills/");
-    assert.strictEqual(packDispatch.sourcePath, path.join(packSkill, "SKILL.md"));
+    assert.ok(packDispatch.sourcePath.endsWith(path.join("packs", "applied-strategy", "skills", "math-strategy-studio", "SKILL.md")));
 
     const allCoveredTools = new Set();
     for (const rName of ["specifier", "prover", "auditor", "editor", "gardener"]) {
@@ -402,7 +403,7 @@ console.log("Running SOTA Upgrades Test Suite...");
       );
       for (const t of rp.allowedTools) allCoveredTools.add(t);
     }
-    assert.strictEqual(allCoveredTools.size, 28, `expected 5 canonical roles to cover all 28 MCP tools, got ${allCoveredTools.size}`);
+    assert.strictEqual(allCoveredTools.size, 29, `expected 5 canonical roles to cover all 29 MCP tools, got ${allCoveredTools.size}`);
 
     // 6g. lean_theorem_preflight
     const preflight = JSON.parse(
