@@ -348,6 +348,7 @@ console.log("Running SOTA Upgrades Test Suite...");
     assert(skill.allowedTools.includes("lean_multi_attempt"));
     assert(skill.allowedTools.includes("lean_file_outline"));
     assert(skill.allowedTools.includes("lean_code_actions"));
+    assert(skill.allowedTools.includes("lean_build"));
     assert(
       skill.instructionsExcerpt.includes("project-domain-deltas.md"),
       "prioritizes and merges `*-domain-deltas.md` in skills-overrides/skills/"
@@ -363,7 +364,7 @@ console.log("Running SOTA Upgrades Test Suite...");
     fs.mkdirSync(path.dirname(verificationSkill), { recursive: true });
     fs.mkdirSync(packSkill, { recursive: true });
     fs.writeFileSync(verificationSkill, "# Lean verification gate\n");
-    fs.writeFileSync(path.join(packSkill, "SKILL.md"), "# Math Strategy Studio\n");
+    fs.writeFileSync(path.join(packSkill, "SKILL.md"), "# Math strategy studio\n");
     const dispatchAlias = async () => JSON.parse(
       await server.executeTool("lean_skill_dispatch", {
         skillOrQuery: alias,
@@ -389,7 +390,7 @@ console.log("Running SOTA Upgrades Test Suite...");
       })
     );
     assert.strictEqual(packDispatch.skill, "math-strategy-studio", "resolves opt-in pack skill via packs/*/skills/");
-    assert.strictEqual(packDispatch.sourcePath, path.join(packSkill, "SKILL.md"));
+    assert.ok(packDispatch.sourcePath.endsWith(path.join("packs", "applied-strategy", "skills", "math-strategy-studio", "SKILL.md")));
 
     const allCoveredTools = new Set();
     for (const rName of ["specifier", "prover", "auditor", "editor", "gardener"]) {
@@ -409,6 +410,7 @@ console.log("Running SOTA Upgrades Test Suite...");
     ]);
     assert.deepStrictEqual(allCoveredTools, advertisedTools.difference(toolsOutsideCanonicalRoles));
     assert.deepStrictEqual(advertisedTools.difference(allCoveredTools), toolsOutsideCanonicalRoles);
+    assert.strictEqual(allCoveredTools.size, 29, `expected 5 canonical roles to cover all 29 MCP tools, got ${allCoveredTools.size}`);
 
     // 6g. lean_theorem_preflight
     const preflight = JSON.parse(
