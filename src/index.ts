@@ -17,7 +17,9 @@ import {
   planLeanInvocation,
   resolveProjectRoot,
   isLakeRoot,
+  hasLakePackages,
   leanEnvironmentFingerprint,
+  captureLeanCompilerIdentity,
   leanInvocationEnv,
   explainLeanVersion,
   validateLeanContext,
@@ -36,6 +38,8 @@ import {
   sanitizeAdvertisedActions,
   narrowFindSymbol,
   boundNavResult,
+  completionIsEmpty,
+  boundCompletionResult,
   resolveNavMode,
   NAV_CAPABILITIES,
   NAV_OPERATIONS,
@@ -43,7 +47,30 @@ import {
   type NavMode,
 } from "./navigation.ts";
 import { runKernelCensus } from "./kernel_census.ts";
+import { buildLeanFileOutline } from "./outline.ts";
+import { runLakeBuild } from "./build.ts";
+import {
+  dedupeCodeActions,
+  extractGoalText,
+  normalizeCodeAction,
+  requestHammerPremises,
+} from "./interactive.ts";
 import { formatTreeShakeMarkdown, runLeanTreeShake } from "./tree_shake.ts";
+import {
+  prepareAnySuperoptReplay,
+  prepareDiscoveryReplay,
+  runSuperoptDiscoverRewrites,
+  runSuperoptPmuCalibrate,
+  runSuperoptTraceSelect,
+  runSuperoptValidateIr,
+  SUPEROPT_DISCOVERY_SYMBOL,
+  SUPEROPT_REPLAY_LEAN_VERSION,
+} from "./superopt_replay.ts";
+import {
+  parseBlueprintSorryUsingDag,
+  sliceIsolatedLemmaContext,
+  buildGlobalRefinementFeedback,
+} from "./wavef3_proving_pipeline.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -62,6 +89,7 @@ function leanContextUnavailable(invocation: LeanInvocation): string {
 }
 
 import { LeanAbstractInterpreter } from "./abstract_interpreter.ts";
+import { extractLeanProofWindow } from "./lean_source.ts";
 export * from "./abstract_interpreter.ts";
 import { auditLeanProofFidelity, type ProofFidelityDiagnostic } from "./proof_fidelity_audit.ts";
 export * from "./proof_fidelity_audit.ts";
@@ -94,6 +122,7 @@ export * from "./sota_engines.ts";
 import {
   formatAutoSlimMarkdown,
   formatAutoSlimBatchMarkdown,
+  resolveLeanAnalyzerBin,
   runKernelVerifiedAutoSlim,
   type AutoSlimOptions,
   type AutoSlimBatchReport,
@@ -246,7 +275,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
             "proof_steps",
             "workspace_symbols",
           ],
-          description: "Search domain and engine (default: code / local declaration search)",
+          description: "Search domain (default: code). graph searches an explicit Kuzu archive; concordance looks up cross-prover mappings.",
         },
         file: { type: "string", description: "Optional file path filter (or anchor file for source='similar_proofs')" },
         filePath: { type: "string", description: "Synonym for file" },
@@ -255,7 +284,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
           enum: ["summary", "full"],
           description: "Result granularity: 'summary' (compact name + signature + module) or 'full' (default: full)",
         },
-        limit: { type: "integer", description: "Max results to return (default: 10)" },
+        limit: { type: "integer", description: "Max results (default: 10). For graph this applies per result type, up to 50." },
         prover: { type: "string", description: "Optional target prover filter for ontology / concordance" },
         source_prover: { type: "string", description: "Optional source prover filter for concordance" },
         target_prover: { type: "string", description: "Optional target prover filter for concordance" },
@@ -277,12 +306,12 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       properties: {
         action: {
           type: "string",
-          enum: ["status", "scaffold", "zettel", "skeleton", "walkthrough", "graph_neighborhood"],
+          enum: ["status", "scaffold", "zettel", "skeleton", "walkthrough", "graph_neighborhood", "dag_schedule"],
           description: "Blueprint action to perform (default: status)",
         },
         symbol: { type: "string", description: "Lean declaration name (e.g. EulerPacketPiola.matrixAntisym_congruence)" },
         filePath: { type: "string", description: "Path to .lean file (relative or absolute)" },
-        sectionId: { type: "string", description: "Section ID for graph_neighborhood (e.g. from Kuzu graph)" },
+        sectionId: { type: "string", description: "Section ID from lean_search source=graph. Returns the section and up to two neighbors on each side in its book." },
         formalizationDir: { type: "string", description: "Root formalization directory for status audit" },
         blueprintDir: { type: "string", description: "Root blueprint directory for status audit" },
         outputPath: { type: "string", description: "Optional output file path for generated scaffold or zettel" },
@@ -296,13 +325,13 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "lean_metrics",
-    description: "Module and project metrics: static code census, compiled kernel receipt check or explicit rebuild, module dependency hierarchy DAG, dependency subgraphs, dual Place-Link bigraph projection, axiom source scan, WASM proof_fidelity/SAIR audit, and AltProof elegance/tactic analysis",
+    description: "Module and project metrics: static code census, compiled kernel receipt check or explicit rebuild, module dependency hierarchy DAG, dependency subgraphs, dual Place-Link bigraph projection, axiom source scan, WASM proof_fidelity/kernel audit, and AltProof elegance/tactic analysis",
     inputSchema: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["census", "kernel_census", "hierarchy", "subgraph", "bigraph", "axiom_audit", "altproof", "autoslim", "proof_fidelity", "sair_audit", "tree_shake", "cone_audit", "proof_clones", "whnf_hotspots"],
+          enum: ["census", "kernel_census", "hierarchy", "subgraph", "bigraph", "axiom_audit", "altproof", "autoslim", "proof_fidelity", "kernel_audit", "tree_shake", "cone_audit", "proof_clones", "whnf_hotspots"],
           description: "Metric action to perform (default: census)",
         },
         target: { type: "string", description: "Target file path, directory path, module name, or goal string" },
@@ -318,6 +347,8 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
         transitive: { type: "boolean", description: "Whether to compute full transitive closure (default: false)" },
         maxDepth: { type: "integer", description: "Max traversal depth (default: 10)" },
         format: { type: "string", enum: ["markdown", "json", "summary", "mermaid", "dot"], description: "Output format (default: markdown)" },
+        profile: { type: "string", enum: ["default", "kernel", "sair"], description: "Diagnostic profile for proof_fidelity / kernel_audit (default: kernel)" },
+        configPath: { type: "string", description: "Optional path to lean-project.toml or .lean-analyzer.toml for proof_fidelity / kernel_audit / autoslim" },
       },
       required: ["target"],
     },
@@ -432,6 +463,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       properties: {
         symbol: { type: "string", description: "Declaration name to check (bare or fully qualified)" },
         module: { type: "string", description: "Module to import first (the declaring module or a root re-export module), e.g. MyProject" },
+        timeoutMs: { type: "integer", description: "Execution timeout in milliseconds (default: 30000, clamped to 1000..300000)" },
       },
       required: ["symbol"],
     },
@@ -440,8 +472,74 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
     },
   },
   {
+    name: "lean_superopt_replay",
+    description: "Kernel replay for compact Nat square/discovery certificates (Lean 4.33.1 + ProofReplay.CompactReplay) plus superopt-ir.v1 validation, offline rewrite discovery (auto/z3/bnb/cpsat/egglog/optisat), twinlit PMU calibration, and trace selection.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["replay", "discover", "pmu_calibrate", "validate_ir", "trace_select"],
+          description: "Superopt operation: 'replay' (default), 'discover', 'pmu_calibrate', 'validate_ir', or 'trace_select'",
+        },
+        proposal: {
+          type: "object",
+          description: "Proposal (lean-kernel-superopt.proposal.v1) or discovery artifact (lean-kernel-superopt.discovery.v1) for action='replay'",
+        },
+        irEvidence: {
+          type: "object",
+          description: "Optional exact IR bundle, source, configuration, and original export to bind to replay or discovery verification",
+          properties: {
+            bundleJson: { type: "string", description: "Canonical JSON used to compute the proposal's IR digest" },
+            source: { type: "string" },
+            config: { type: "string" },
+            exportNdjson: { type: "string" },
+          },
+          required: ["bundleJson", "source", "config", "exportNdjson"],
+        },
+        irBundle: {
+          oneOf: [{ type: "object" }, { type: "string" }],
+          description: "IR bundle in lean-analyzer.superopt-ir.v1 format for action='discover' or 'validate_ir'",
+        },
+        pmuPayload: {
+          type: "object",
+          description: "PMU calibration operation (including guarded_shortlist) or bench-report-v1/v2 for action='pmu_calibrate'. V2 requires a compatible Superopt reader and returns declared evidence with promotion disabled.",
+        },
+        tracePayload: {
+          oneOf: [{ type: "object" }, { type: "array" }],
+          description: "Trace candidate list or { candidates, coeffs } payload for action='trace_select'",
+        },
+        backend: {
+          type: "string",
+          enum: ["auto", "z3", "bnb", "cpsat", "egglog", "optisat"],
+          description: "Solver/discovery backend for action='discover' (default: 'auto') or 'trace_select' (default: 'bnb')",
+        },
+        maxIterations: { type: "integer", minimum: 0, maximum: 64, description: "Max e-graph saturation iterations for action='discover'" },
+        maxNodes: { type: "integer", minimum: 1, maximum: 4096, description: "Max e-graph nodes for action='discover'" },
+        maxClasses: { type: "integer", minimum: 1, maximum: 4096, description: "Max e-graph equivalence classes for action='discover'" },
+        portfolioLimit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 64,
+          description: "Optional maximum number of distinct equal-cost improved rewrites to emit in tied_portfolio for action='discover'",
+        },
+        verifyLean: {
+          type: "boolean",
+          description: "For action='discover': also kernel-replay the discovered compact-v1 certificate under admitted Lean 4.33.1 (default: false)",
+        },
+        superoptRoot: {
+          type: "string",
+          description: "Optional explicit path to lean-kernel-superopt checkout",
+        },
+        timeoutMs: { type: "integer", description: "Replay or superopt CLI timeout in milliseconds" },
+      },
+      anyOf: [{ required: ["proposal"] }, { required: ["action"] }],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "lean_navigate",
-    description: "Live Lean LSP navigation behind the admitted-context gate: hover, definition/typeDefinition/declaration/implementation, references, documentSymbol, workspaceSymbol/findSymbol (need exactly one warm session or a filePath), call hierarchy, advertise-only codeAction, and offline moduleImports/moduleImportedBy. With an admitted Lean context requests run in `exact` mode with no ambient fallback; without one, Lake projects run in `ambient` mode (results carry contextCertified:false) and everything else is refused. Refusals read `environment_unavailable: <admission-missing|context-changed|live-identity-unavailable|ambiguous-warm-route|artifact-unavailable|bounds-exceeded>: <operation>: <detail>` and never return an empty success. Mutations (rename, executeCommand, codeAction apply) are not exposed. Use operation=capabilities to introspect without starting a session.",
+    description: "Live Lean LSP navigation behind the admitted-context gate: hover, definition/typeDefinition/declaration/implementation, completion, references, documentSymbol, workspaceSymbol/findSymbol (need exactly one warm session or a filePath), call hierarchy, advertise-only codeAction, and offline moduleImports/moduleImportedBy. With an admitted Lean context requests run in `exact` mode with no ambient fallback; without one, Lake projects run in `ambient` mode (results carry contextCertified:false) and everything else is refused. Refusals read `environment_unavailable: <admission-missing|context-changed|live-identity-unavailable|ambiguous-warm-route|artifact-unavailable|bounds-exceeded>: <operation>: <detail>` and never return an empty success. Mutations (rename, executeCommand, codeAction apply) are not exposed. Use operation=capabilities to introspect without starting a session.",
     inputSchema: {
       type: "object",
       properties: {
@@ -459,6 +557,91 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
     annotations: {
       readOnlyHint: true,
     },
+  },
+  {
+    name: "lean_file_outline",
+    description: "Concise Lean file outline: imports plus theorem/lemma/def/class/structure/instance declarations with source ranges and type signatures. Uses live LSP documentSymbol ranges when available and falls back to a deterministic source parse.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Path to the Lean source file (absolute or project-relative)" },
+        maxDeclarations: { type: "integer", minimum: 1, maximum: 1000, description: "Maximum declarations to return (default: 200)" },
+      },
+      required: ["filePath"],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "lean_build",
+    description: "Run a guarded `lake build` in the project root, optionally running `lake clean` and/or `lake exe cache get` first. Returns structured status, exit code, duration, command sequence, and bounded output. Refuses to start while another Lake build is active; successful builds restart the project's LSP worker.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clean: { type: "boolean", description: "Run `lake clean` before building (slow; default: false)" },
+        fetchCache: { type: "boolean", description: "Run `lake exe cache get` before building (network; default: false)" },
+      },
+    },
+    annotations: { readOnlyHint: false, openWorldHint: true },
+  },
+  {
+    name: "lean_code_actions",
+    description: "Read-only LSP code actions for a source line/range. Returns resolved text edits for 'Try This' suggestions (simp?/exact?/apply?) and quick fixes, with 1-based line/column positions; edits are data only and are never applied.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Path to the Lean source file" },
+        line: { type: "integer", description: "1-based line to inspect" },
+        col: { type: "integer", description: "1-based column (default: 1)" },
+        endLine: { type: "integer", description: "Optional 1-based end line for the requested range" },
+        endCol: { type: "integer", description: "Optional 1-based end column for the requested range" },
+      },
+      required: ["filePath", "line"],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "lean_get_widgets",
+    description: "Panel widgets at a source position via Lean's RPC interface (proof visualizations, #html, custom widgets). Returns raw widget data and may be verbose.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Path to the Lean source file" },
+        line: { type: "integer", description: "1-based line" },
+        col: { type: "integer", description: "1-based column" },
+      },
+      required: ["filePath", "line", "col"],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "lean_get_widget_source",
+    description: "JavaScript source for a Lean widget module, selected by the decimal javascriptHash returned from lean_get_widgets. Returns the full module and may be verbose.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Path to the Lean source file that registered the widget" },
+        javascriptHash: { type: "string", description: "Decimal javascriptHash string from a widget instance" },
+        line: { type: "integer", description: "1-based line used for RPC context (default: 1)" },
+        col: { type: "integer", description: "1-based column used for RPC context (default: 1)" },
+      },
+      required: ["filePath", "javascriptHash"],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "lean_hammer_premise",
+    description: "Lean Hammer premise suggestions for the first goal at a position. Sends the goal text to LEAN_HAMMER_URL (default: http://leanpremise.net) and returns premise names for simp/aesop. Configure a self-hosted server for private goals.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Path to the Lean source file" },
+        line: { type: "integer", description: "1-based line of the goal" },
+        col: { type: "integer", description: "1-based column of the goal" },
+        numResults: { type: "integer", minimum: 1, maximum: 100, description: "Maximum premise names (default: 32)" },
+      },
+      required: ["filePath", "line", "col"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
   },
   {
     name: "lean_diagnostics",
@@ -622,7 +805,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "lean_theorem_preflight",
-    description: "Composite Phase-0 theorem preflight: runs Plausible counterexample search, WASM proof_fidelity/SAIR audit, AltProof route advisor, and Rango/CoqPilot BM25 similar_proofs retrieval in one structured report.",
+    description: "Composite Phase-0 theorem preflight: runs Plausible counterexample search, WASM proof_fidelity/kernel audit, AltProof route advisor, and Rango/CoqPilot BM25 similar_proofs retrieval in one structured report.",
     inputSchema: {
       type: "object",
       properties: {
@@ -660,6 +843,14 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
           type: "array",
           items: { type: "string" },
           description: "Optional whitelist of altproof route IDs to attempt (e.g. ['sum_congr_ring', 'finset_mono'])",
+        },
+        configPath: {
+          type: "string",
+          description: "Optional path to lean-project.toml or .lean-analyzer.toml",
+        },
+        noGrind: {
+          type: "boolean",
+          description: "If true, forbids grind and grind_close candidate tactics (auto-enabled when lean-project.toml sets no_grind=true or profile='kernel')",
         },
         maxCandidates: { type: "integer", description: "Maximum number of quickfix candidates to test (default: 50)" },
         timeoutMs: { type: "integer", description: "Per-candidate Lean verification timeout in ms (default: 25000)" },
@@ -1390,9 +1581,27 @@ export class Lean4IleanIndex {
   private dagIndex: BitsetDAGIndex = new BitsetDAGIndex();
   /** decl (bare + module-qualified) -> constant ids "Module.name" it references. */
   private declToRefs: Map<string, Set<string>> = new Map();
+  /** Compiled reference edges partitioned by the producing Lake project. */
+  private coneRefsByProject = new Map<string, Map<string, Set<string>>>();
+
+  public getProjectConeIndex(projectRoot: string): { declToRefs: Map<string, Set<string>> } {
+    if (this.lastScanTime === 0) this.refresh();
+    else this.refreshIfStale();
+    const resolved = path.resolve(projectRoot);
+    let declToRefs = this.coneRefsByProject.get(resolved);
+    if (!declToRefs) {
+      try {
+        declToRefs = this.coneRefsByProject.get(fs.realpathSync(resolved));
+      } catch {
+        // nonexistent path falls back to empty map
+      }
+    }
+    return { declToRefs: declToRefs ?? new Map() };
+  }
   /** constant id "Module.name" -> declarations that reference it. */
   private refToDecls: Map<string, Set<string>> = new Map();
   private lastScanTime: number = 0;
+  private scannedDirectoryMtimes = new Map<string, number>();
 
   private context?: LeanContext;
   private scannedFiles = 0;
@@ -1454,6 +1663,7 @@ export class Lean4IleanIndex {
     this.generation++;
     this.cache.clear();
     this.parsedFileCache.clear();
+    this.scannedDirectoryMtimes.clear();
     this.visitedParseKeys.clear();
     this.discoveredLakeRoots = [];
     this.cacheHits = 0;
@@ -1461,6 +1671,7 @@ export class Lean4IleanIndex {
     this.symbolIndex.clear();
     this.moduleImportsMap.clear();
     this.declToRefs.clear();
+    this.coneRefsByProject.clear();
     this.refToDecls.clear();
     this.dagIndex.build(this.moduleImportsMap);
     this.scannedFiles = 0;
@@ -1542,12 +1753,14 @@ export class Lean4IleanIndex {
   public refresh(): void {
     this.generation++;
     this.cache.clear();
+    this.scannedDirectoryMtimes.clear();
     this.visitedParseKeys.clear();
     this.cacheHits = 0;
     this.cacheMisses = 0;
     this.symbolIndex.clear();
     this.moduleImportsMap.clear();
     this.declToRefs.clear();
+    this.coneRefsByProject.clear();
     this.refToDecls.clear();
     this.scannedFiles = 0;
     this.skipped = { overFileCap: 0, oversized: 0, escaped: 0 };
@@ -1582,7 +1795,7 @@ export class Lean4IleanIndex {
         if (
           fs.existsSync(path.join(scanCurr, "CLAUDE.md")) ||
           fs.existsSync(path.join(scanCurr, "AGENTS.md")) ||
-          (fs.existsSync(path.join(scanCurr, "packages")) && !fs.existsSync(path.join(scanCurr, "..", "packages")))
+          (hasLakePackages(scanCurr) && !hasLakePackages(path.dirname(scanCurr)))
         ) {
           wsRoot = scanCurr;
           break;
@@ -1698,8 +1911,16 @@ export class Lean4IleanIndex {
 
   public hasNewerBuilds(): boolean {
     if (this.hasModifiedCachedFiles()) return true;
+    for (const [dir, mtimeMs] of this.scannedDirectoryMtimes) {
+      try {
+        if (fs.statSync(dir).mtimeMs !== mtimeMs) return true;
+      } catch {
+        return true;
+      }
+    }
     if (this.context) {
       return this.admittedIleanRoots().some((r) => {
+        if (this.scannedDirectoryMtimes.has(r)) return false;
         try { return fs.existsSync(r) && fs.statSync(r).mtimeMs > this.lastScanTime; } catch { return false; }
       });
     }
@@ -1733,6 +1954,7 @@ export class Lean4IleanIndex {
       }
     }
     for (const r of checkRoots) {
+      if (this.scannedDirectoryMtimes.has(r)) continue;
       if (fs.existsSync(r)) {
         try {
           const stat = fs.statSync(r);
@@ -1747,7 +1969,9 @@ export class Lean4IleanIndex {
 
   private scanDir(dir: string): void {
     try {
+      const { mtimeMs } = fs.statSync(dir);
       const entries = fs.readdirSync(dir, { withFileTypes: true });
+      this.scannedDirectoryMtimes.set(dir, mtimeMs);
       for (const entry of entries) {
         const fullPath = path.join(dir, entry.name);
         if (entry.isDirectory()) {
@@ -1926,6 +2150,19 @@ export class Lean4IleanIndex {
         this.moduleImportsMap.set(moduleName, imps);
       }
 
+      const buildBoundary = path.resolve(filePath).lastIndexOf(
+        path.sep + [".lake", "build"].join(path.sep) + path.sep
+      );
+      let projectRefs: Map<string, Set<string>> | undefined;
+      if (buildBoundary >= 0) {
+        const project = path.resolve(filePath).slice(0, buildBoundary) || path.parse(filePath).root;
+        projectRefs = this.coneRefsByProject.get(project);
+        if (!projectRefs) {
+          projectRefs = new Map();
+          this.coneRefsByProject.set(project, projectRefs);
+        }
+      }
+
       // 4. Process references: the lemma-level edges the decls table cannot give.
       //    Key = JSON-encoded {c:{m,n}}; usages[i][4] names the using declaration.
       if (parsed.references && typeof parsed.references === "object") {
@@ -1966,6 +2203,14 @@ export class Lean4IleanIndex {
                 this.declToRefs.set(key, refs);
               }
               refs.add(refId);
+              if (projectRefs) {
+                let localRefs = projectRefs.get(key);
+                if (!localRefs) {
+                  localRefs = new Set();
+                  projectRefs.set(key, localRefs);
+                }
+                localRefs.add(refId);
+              }
             }
             const refKeys = refId === refName ? [refId] : [refId, refName];
             for (const rk of refKeys) {
@@ -2398,6 +2643,14 @@ export class LeanSysrootBridge {
   }
 }
 
+export function plainGoalText(res: any): string | null {
+  if (res == null) return null;
+  if (typeof res.rendered === "string" && res.rendered.length > 0) return res.rendered;
+  if (Array.isArray(res.goals)) return res.goals.join("\n\n");
+  if (typeof res.rendered === "string") return res.rendered;
+  return null;
+}
+
 export function formatGoalAsMarkdown(goalText: string): string {
   const text = (goalText ?? "").trim();
   if (text.length === 0) {
@@ -2540,11 +2793,18 @@ export class LakeBuildGuard {
     return path.join(leanRoot, ".lake", "build", ".lake.lock");
   }
 
-  public static checkLock(leanRoot: string): BuildLockStatus {
-    return this.inspectBuildActivity(leanRoot);
+  public static getGlobalWorkspaceLockPaths(): string[] {
+    const tempLock = path.join(os.tmpdir(), "lean_global_workspace.lock");
+    return process.platform === "linux"
+      ? ["/dev/shm/lean_global_workspace.lock", tempLock]
+      : [tempLock];
   }
 
-  public static inspectBuildActivity(leanRoot: string): BuildLockStatus {
+  public static checkLock(leanRoot: string, globalLockPaths = this.getGlobalWorkspaceLockPaths()): BuildLockStatus {
+    return this.inspectBuildActivity(leanRoot, globalLockPaths);
+  }
+
+  public static inspectBuildActivity(leanRoot: string, globalLockPaths = this.getGlobalWorkspaceLockPaths()): BuildLockStatus {
     const lockPath = this.getLockFilePath(leanRoot);
 
     if (fs.existsSync(lockPath)) {
@@ -2576,37 +2836,8 @@ export class LakeBuildGuard {
       }
     }
 
-    // Check global workspace build lock across all parallel packages
-    const globalLockPaths = [
-      "/dev/shm/lean_global_workspace.lock",
-      path.join(os.tmpdir(), "lean_global_workspace.lock"),
-    ];
-    for (const gLock of globalLockPaths) {
-      if (fs.existsSync(gLock)) {
-        try {
-          const raw = fs.readFileSync(gLock, "utf-8");
-          const meta = JSON.parse(raw);
-          const pid = Number(meta.pid);
-          if (pid && this.isPidAlive(pid)) {
-            return {
-              isLocked: true,
-              pid,
-              lane: meta.packageName || meta.lane || "multi-package-build",
-              source: "global_workspace_lock",
-              detail: `Active workspace build in package '${meta.packageName || "unknown"}' by PID ${pid}`,
-            };
-          } else {
-            try {
-              fs.unlinkSync(gLock);
-            } catch {
-              // Ignore unlink race
-            }
-          }
-        } catch {
-          // Ignore parse errors on transient lockfiles
-        }
-      }
-    }
+    const globalActivity = this.inspectGlobalBuildActivity(globalLockPaths);
+    if (globalActivity) return globalActivity;
 
     try {
       const pgrepOut = execSync("pgrep -f 'lake (build|compile|env)'", {
@@ -2631,6 +2862,40 @@ export class LakeBuildGuard {
     }
 
     return { isLocked: false, source: "none" };
+  }
+
+  public static inspectGlobalBuildActivity(globalLockPaths = this.getGlobalWorkspaceLockPaths()): BuildLockStatus | undefined {
+    for (const gLock of globalLockPaths) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(gLock, "utf-8"));
+        const pid = Number(meta?.pid);
+        if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) {
+          throw new Error("Missing or invalid lock owner");
+        }
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          // Inspection must not unlink a file a new owner may have replaced.
+          if ((error as NodeJS.ErrnoException).code === "ESRCH") continue;
+        }
+        return {
+          isLocked: true,
+          pid,
+          lane: meta.packageName || meta.lane || "multi-package-build",
+          source: "global_workspace_lock",
+          detail: `Workspace build in package '${meta.packageName || "unknown"}' reports PID ${pid}`,
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        return {
+          isLocked: true,
+          source: "global_workspace_lock",
+          detail: `Cannot verify workspace build lock at ${gLock}`,
+        };
+      }
+    }
+
+    return undefined;
   }
 
   /**
@@ -2706,7 +2971,7 @@ export class MultiPackageWorkspaceCoordinator {
       if (
         fs.existsSync(path.join(scanCurr, "CLAUDE.md")) ||
         fs.existsSync(path.join(scanCurr, "AGENTS.md")) ||
-        (fs.existsSync(path.join(scanCurr, "packages")) && !fs.existsSync(path.join(scanCurr, "..", "packages")))
+        (hasLakePackages(scanCurr) && !hasLakePackages(path.dirname(scanCurr)))
       ) {
         wsRoot = scanCurr;
         break;
@@ -3043,6 +3308,8 @@ export interface FileWorkerSession {
   diagnostics: Map<string, { version: number | null; diags: any[]; ts: number }>;
   /** `$/lean/fileProgress` per uri: pending region count + when it was reported. */
   progress?: Map<string, { pending: number; version: number | null; ts: number }>;
+  /** Cached `$/lean/rpc/connect` session id (string-encoded UInt64) for widget RPCs. */
+  rpcSessionId?: string;
   buffer: Buffer;
   lastActiveMs: number;
 }
@@ -3250,13 +3517,16 @@ export class FileWorkerManager {
       }
       if (op === "codeAction") result = sanitizeAdvertisedActions(result);
       if (op === "findSymbol") result = narrowFindSymbol(result, args.query!);
-      const empty = result === null || result === undefined || (Array.isArray(result) && result.length === 0);
+      const empty = op === "completion"
+        ? completionIsEmpty(result)
+        : result === null || result === undefined || (Array.isArray(result) && result.length === 0);
       if (empty && !analysisReady) {
         // Never report "no result" for a document the server has not finished.
         throw new Error(`analysis_incomplete: ${op} at ${location} returned nothing before the server finished processing the document; this is NOT an empty result - retry, or raise LEAN_NAV_READY_MS`);
       }
       if (result === null || result === undefined) result = [];
-      return envelope("live", boundNavResult(op, result), empty);
+      const bounded = op === "completion" ? boundCompletionResult(result) : boundNavResult(op, result);
+      return envelope("live", bounded, empty);
     } catch (err: any) {
       if (err instanceof NavRefusal) throw err;
       if (err instanceof ContentLimitError) throw new NavRefusal("bounds-exceeded", op, `${err.message} (${location})`);
@@ -3391,19 +3661,16 @@ export class FileWorkerManager {
     const lakeLocked =
       fs.existsSync(path.join(leanRoot, ".lake", "build", ".lake.lock")) ||
       fs.existsSync(path.join(leanRoot, "lake.lock")) ||
-      fs.existsSync("/dev/shm/lean_global_workspace.lock");
-    const analyzerBinCandidates = [
-      process.env.LEAN_ANALYZER_BIN || "",
-      path.resolve(__dirname, "../bin/lean-analyzer"),
-      path.join(os.homedir(), ".local", "bin", "lean-analyzer"),
-      path.resolve(__dirname, "../../lean-analyzer/target/release/lean-analyzer"),
-    ].filter(Boolean);
-    const analyzerBin = analyzerBinCandidates.find((p) => fs.existsSync(p)) || null;
+      LakeBuildGuard.inspectGlobalBuildActivity() !== undefined;
+    const analyzerBin = resolveLeanAnalyzerBin();
     const useAnalyzerLsp =
       process.env.LEAN_ANALYZER_LSP === "1" || (lakeLocked && analyzerBin !== null);
 
     if (lakeLocked && !analyzerBin) {
       throw new Error("environment_unavailable: Lake workspace is locked and no lock-safe analyzer is available");
+    }
+    if (useAnalyzerLsp && !analyzerBin) {
+      throw new Error("environment_unavailable: LEAN_ANALYZER_LSP requires a native lean-analyzer binary");
     }
     if (!this.leanContext && !useAnalyzerLsp && !isLakeRoot(leanRoot)) {
       throw new Error("environment_unavailable: standalone Lean LSP requires a trusted exact compiler and explicitly admitted module roots; supply LeanContext or use a Lake project");
@@ -3415,7 +3682,12 @@ export class FileWorkerManager {
     const command = explicit?.command ?? (useAnalyzerLsp && analyzerBin ? analyzerBin : brokerScript ? "python3" : "lake");
     const args = explicit?.args ?? (useAnalyzerLsp && analyzerBin ? ["lsp", "--mode=auto"]
       : brokerScript ? [brokerScript, "attach", "--root", leanRoot] : ["serve"]);
-    const environmentFingerprint = leanEnvironmentFingerprint(leanRoot, command, args, process.env, explicit?.context);
+    // Check the file before reusing the process: replacing a binary at the
+    // same path does not change the running worker's executable.
+    const analyzerIdentity = useAnalyzerLsp && analyzerBin ? captureLeanCompilerIdentity(analyzerBin) : undefined;
+    const environmentFingerprint = leanEnvironmentFingerprint(
+      leanRoot, command, args, process.env, explicit?.context, analyzerIdentity,
+    );
     if (session?.child?.exitCode === null && session.environmentFingerprint === environmentFingerprint) {
       session.lastActiveMs = Date.now();
       return session;
@@ -3500,6 +3772,13 @@ export class FileWorkerManager {
     parsed: any
   ): void {
     if (this.sessions.get(session.leanRoot) !== session) return;
+    const trackedFileForUri = (uri: string) => {
+      try {
+        return session.openFiles.get(fileURLToPath(uri));
+      } catch {
+        return undefined;
+      }
+    };
     if (parsed?.id !== undefined && session.pendingRequests.has(parsed.id)) {
       const handler = session.pendingRequests.get(parsed.id)!;
       session.pendingRequests.delete(parsed.id);
@@ -3516,6 +3795,11 @@ export class FileWorkerManager {
       // lean_diagnostics tool serves this stash on demand.
       const du = String(parsed.params?.uri ?? "");
       if (du) {
+        const trackedFile = trackedFileForUri(du);
+        const incomingVersion = parsed.params?.version;
+        // A delayed notification for an older open-document version must not
+        // overwrite diagnostics for the version currently requested by tools.
+        if (trackedFile && typeof incomingVersion === "number" && incomingVersion !== trackedFile.version) return;
         session.diagnostics.set(du, {
           version: parsed.params?.version ?? null,
           diags: Array.isArray(parsed.params?.diagnostics) ? parsed.params.diagnostics : [],
@@ -3527,6 +3811,9 @@ export class FileWorkerManager {
     if (parsed?.method === "$/lean/fileProgress") {
       const pu = String(parsed.params?.textDocument?.uri ?? "");
       if (pu) {
+        const trackedFile = trackedFileForUri(pu);
+        const incomingVersion = parsed.params?.textDocument?.version;
+        if (trackedFile && typeof incomingVersion === "number" && incomingVersion !== trackedFile.version) return;
         if (!session.progress) session.progress = new Map();
         session.progress.set(pu, {
           pending: Array.isArray(parsed.params?.processing) ? parsed.params.processing.length : 0,
@@ -3722,6 +4009,49 @@ export class FileWorkerManager {
     return `resync: resent ${absPath} as version ${fileInfo.version} (${stat.size} bytes, hash ${fileInfo.hash})`;
   }
 
+  /**
+   * `lean_build`: run clean/cache/build steps under the workspace build guard.
+   * A successful build drops the project's LSP worker so the next request
+   * sees the refreshed .olean/.ilean artifacts.
+   */
+  public async buildProject(
+    options: { clean?: boolean; fetchCache?: boolean; timeoutMs?: number },
+    deps?: {
+      guard?: () => BuildLockStatus;
+      run?: typeof runLakeBuild;
+    },
+  ): Promise<string> {
+    const leanRoot = this.projectRoot;
+    const guard = (deps?.guard ?? (() => LakeBuildGuard.inspectBuildActivity(leanRoot)))();
+    if (guard.isLocked) {
+      return JSON.stringify({
+        status: "busy",
+        buildRoot: leanRoot,
+        reason: guard.detail || guard.source,
+        ...(guard.pid ? { pid: guard.pid } : {}),
+      }, null, 2);
+    }
+    const run = deps?.run ?? runLakeBuild;
+    const result = await run({
+      cwd: leanRoot,
+      clean: options.clean === true,
+      fetchCache: options.fetchCache === true,
+      timeoutMs: options.timeoutMs,
+    });
+    if (result.exitCode === 0 && !result.timedOut) {
+      this.disposeSession(leanRoot);
+    }
+    const status = result.timedOut ? "timeout" : result.exitCode === 0 ? "success" : "failed";
+    return JSON.stringify({
+      status,
+      buildRoot: leanRoot,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      commands: result.commands,
+      output: result.output,
+    }, null, 2);
+  }
+
   /** Public entry for the lean_resync tool: root-finding + session + force. */
   async resyncFile(filePath: string): Promise<string> {
     const absPath = this.resolveTargetPath(filePath);
@@ -3891,6 +4221,217 @@ export class FileWorkerManager {
     return lines.join("\n");
   }
 
+  private async openInteractiveDocument(
+    filePath: string,
+    line: number,
+    col: number,
+    op: string,
+  ): Promise<{ session: FileWorkerSession; uri: string; mode: NavMode; absPath: string; analysisReady: boolean }> {
+    const absPath = this.resolveTargetPath(filePath);
+    if (!fs.existsSync(absPath)) throw new Error(`File not found: ${filePath}`);
+    const leanRoot = this.findLeanRoot(absPath);
+    const location = `${filePath}:${line}:${col}`;
+    const requireExact = this.requireExactNavigation || process.env.LEAN_NAV_REQUIRE_EXACT === "1";
+    const mode = resolveNavMode({
+      operation: op,
+      admitted: !!this.leanContext,
+      requireExact,
+      isLakeRoot: isLakeRoot(leanRoot),
+      location,
+    });
+    this.assertAdmissionCurrent(op, location);
+    const session = await this.ensureSession(leanRoot);
+    const prevVersion = session.openFiles.get(absPath)?.version;
+    const uri = this.syncDocument(session, absPath);
+    const syncedAt = Date.now();
+    const changed = session.openFiles.get(absPath)?.version !== prevVersion;
+    const readyMs = Number(process.env.LEAN_NAV_READY_MS);
+    const analysisReady = await this.waitForAnalysis(
+      session, uri, changed ? syncedAt : 0,
+      Number.isInteger(readyMs) && readyMs >= 0 ? readyMs : 10_000,
+    );
+    return { session, uri, mode, absPath, analysisReady };
+  }
+
+  private async ensureRpcSession(session: FileWorkerSession, uri: string): Promise<string> {
+    if (typeof session.rpcSessionId === "string") return session.rpcSessionId;
+    const connected = await this.sendRequest(session, "$/lean/rpc/connect", { uri });
+    const raw = connected?.sessionId;
+    const sessionId = typeof raw === "string" && /^\d+$/.test(raw)
+      ? raw
+      : (typeof raw === "number" && Number.isSafeInteger(raw) ? String(raw) : "");
+    if (!sessionId) {
+      throw new Error("Lean RPC connect did not return a sessionId");
+    }
+    session.rpcSessionId = sessionId;
+    return sessionId;
+  }
+
+  private async rpcCall(
+    session: FileWorkerSession,
+    uri: string,
+    position: { line: number; character: number },
+    method: string,
+    params: unknown,
+  ): Promise<any> {
+    let sessionId = await this.ensureRpcSession(session, uri);
+    const call = () => this.sendRequest(session, "$/lean/rpc/call", {
+      textDocument: { uri }, position, sessionId, method, params,
+    });
+    try {
+      return await call();
+    } catch (err: any) {
+      if (!/RpcNeedsReconnect|session|unknown|invalid/i.test(String(err?.message || err))) throw err;
+      session.rpcSessionId = undefined;
+      sessionId = await this.ensureRpcSession(session, uri);
+      return await call();
+    }
+  }
+
+  /**
+   * `lean_code_actions`: return resolved text edits for LSP quick fixes and
+   * "Try This" suggestions. Edits are data only; this method never applies them.
+   */
+  public async getCodeActions(
+    filePath: string,
+    line: number,
+    col = 1,
+    endLine?: number,
+    endCol?: number,
+  ): Promise<string> {
+    if (!Number.isInteger(line) || line < 1) throw new Error("lean_code_actions: 'line' must be a positive integer (1-based)");
+    if (!Number.isInteger(col) || col < 1) throw new Error("lean_code_actions: 'col' must be a positive integer (1-based)");
+    if (endLine !== undefined && (!Number.isInteger(endLine) || endLine < line)) {
+      throw new Error("lean_code_actions: 'endLine' must be an integer >= 'line'");
+    }
+    if (endCol !== undefined && (!Number.isInteger(endCol) || endCol < 1)) {
+      throw new Error("lean_code_actions: 'endCol' must be a positive integer (1-based)");
+    }
+    const { session, uri, absPath, analysisReady } = await this.openInteractiveDocument(
+      filePath, line, col, "code_actions",
+    );
+    const diagnostics = session.diagnostics.get(uri)?.diags ?? [];
+    const line0 = line - 1;
+    const endLine0 = (endLine ?? line) - 1;
+    const lineDiags = diagnostics.filter((d: any) => {
+      const range = d?.fullRange ?? d?.range;
+      return range?.start && range?.end && range.end.line >= line0 && range.start.line <= endLine0;
+    });
+    const requestActions = async (range: any, contextDiags: any[]): Promise<any[]> => {
+      const result = await this.sendRequest(session, "textDocument/codeAction", {
+        textDocument: { uri },
+        range,
+        context: { diagnostics: contextDiags },
+      });
+      return Array.isArray(result) ? result : [];
+    };
+
+    const ranges: any[] = [];
+    const seenRanges = new Set<string>();
+    for (const diag of lineDiags) {
+      const range = diag.fullRange ?? diag.range;
+      const key = JSON.stringify(range);
+      if (seenRanges.has(key)) continue;
+      seenRanges.add(key);
+      ranges.push(range);
+    }
+    let raw: any[] = [];
+    for (const range of ranges) {
+      const contextDiags = lineDiags.filter((d: any) => JSON.stringify(d.fullRange ?? d.range) === JSON.stringify(range));
+      raw.push(...await requestActions(range, contextDiags));
+    }
+
+    // Tactic "Try This" actions (simp?/exact?/apply?) may be registered without
+    // a diagnostic. Fall back to the whole requested line/range.
+    if (raw.length === 0) {
+      const sourceLines = fs.readFileSync(absPath, "utf8").split(/\r?\n/);
+      if (line > sourceLines.length) throw new Error(`lean_code_actions: line ${line} is past end of file`);
+      const endLineForRange = endLine ?? line;
+      if (endLineForRange > sourceLines.length) throw new Error(`lean_code_actions: endLine ${endLineForRange} is past end of file`);
+      const range = {
+        start: { line: line0, character: 0 },
+        end: {
+          line: endLineForRange - 1,
+          character: endCol !== undefined ? endCol - 1 : sourceLines[endLineForRange - 1].length,
+        },
+      };
+      raw = await requestActions(range, lineDiags);
+    }
+
+    const actions: any[] = [];
+    for (const candidate of dedupeCodeActions(raw).slice(0, 50)) {
+      let resolved: any = candidate;
+      if (!(candidate as any).edit) {
+        try {
+          const r = await this.sendRequest(session, "codeAction/resolve", candidate);
+          if (r) resolved = r;
+        } catch { /* unresolved action is still useful for its title */ }
+      }
+      const normalized = normalizeCodeAction(resolved);
+      if (normalized) actions.push({ ...normalized, edits: normalized.edits.slice(0, 100) });
+    }
+    const render = (items: any[]) => JSON.stringify({ actions: items }, null, 2);
+    let selected = actions;
+    let truncated = false;
+    while (selected.length > 0 && Buffer.byteLength(render(selected), "utf8") > 256 * 1024) {
+      selected = selected.slice(0, Math.floor(selected.length / 2));
+      truncated = true;
+    }
+    const payload: Record<string, unknown> = { actions: selected };
+    if (truncated) { payload.truncated = true; payload.totalActions = actions.length; }
+    if (!analysisReady) payload.analysisReady = false;
+    return JSON.stringify(payload, null, 2);
+  }
+
+  public async getWidgets(filePath: string, line: number, col: number): Promise<string> {
+    if (!Number.isInteger(line) || line < 1) throw new Error("lean_get_widgets: 'line' must be a positive integer (1-based)");
+    if (!Number.isInteger(col) || col < 1) throw new Error("lean_get_widgets: 'col' must be a positive integer (1-based)");
+    const { session, uri, analysisReady } = await this.openInteractiveDocument(filePath, line, col, "get_widgets");
+    const position = { line: line - 1, character: col - 1 };
+    const result = await this.rpcCall(
+      session, uri, position, "Lean.Widget.getWidgets", position,
+    );
+    const widgets = Array.isArray(result) ? result : (Array.isArray(result?.widgets) ? result.widgets : []);
+    const render = (items: any[]) => JSON.stringify({ widgets: items }, null, 2);
+    let selected = widgets;
+    let truncated = false;
+    while (selected.length > 0 && Buffer.byteLength(render(selected), "utf8") > 256 * 1024) {
+      selected = selected.slice(0, Math.floor(selected.length / 2));
+      truncated = true;
+    }
+    const payload: Record<string, unknown> = { widgets: selected };
+    if (truncated) { payload.truncated = true; payload.totalWidgets = widgets.length; }
+    if (!analysisReady) payload.analysisReady = false;
+    return JSON.stringify(payload, null, 2);
+  }
+
+  public async getWidgetSource(
+    filePath: string,
+    javascriptHash: string,
+    line = 1,
+    col = 1,
+  ): Promise<string> {
+    if (!/^\d+$/.test(javascriptHash)) throw new Error("lean_get_widget_source: 'javascriptHash' must be a decimal string");
+    if (!Number.isInteger(line) || line < 1) throw new Error("lean_get_widget_source: 'line' must be a positive integer (1-based)");
+    if (!Number.isInteger(col) || col < 1) throw new Error("lean_get_widget_source: 'col' must be a positive integer (1-based)");
+    const { session, uri } = await this.openInteractiveDocument(filePath, line, col, "get_widget_source");
+    const result = await this.rpcCall(
+      session,
+      uri,
+      { line: line - 1, character: col - 1 },
+      "Lean.Widget.getWidgetSource",
+      { hash: javascriptHash, pos: { line: line - 1, character: col - 1 } },
+    );
+    const source = typeof result?.sourcetext === "string" ? result.sourcetext : undefined;
+    if (source === undefined) throw new Error(`lean_get_widget_source: no widget source for hash ${javascriptHash}`);
+    const limit = 256 * 1024;
+    const truncated = source.length > limit;
+    return JSON.stringify({
+      source: truncated ? source.slice(0, limit) : source,
+      ...(truncated ? { truncated: true, totalBytes: Buffer.byteLength(source, "utf8") } : {}),
+    }, null, 2);
+  }
+
   public async getGoal(
     filePath: string,
     line: number,
@@ -3928,7 +4469,7 @@ export class FileWorkerManager {
         });
 
         if (this.sessions.get(leanRoot) !== session) throw new Error("environment_unavailable: Lean session was replaced during the goal request");
-        const goalText = res?.rendered || (Array.isArray(res?.goals) ? res.goals.join("\n\n") : "");
+        const goalText = plainGoalText(res) ?? "";
         if (filterOpts) {
           return filterGoalText(goalText, filterOpts);
         }
@@ -3978,7 +4519,7 @@ export class FileWorkerManager {
 
     const hashBefore = computeGoalShapeHash(goalsBefore);
     const hashAfter = computeGoalShapeHash(goalsAfter);
-    const noOp = hashBefore === hashAfter && hashBefore !== "SOLVED";
+    const noOp = hashBefore === hashAfter && hashBefore !== "SOLVED" && hashBefore !== "UNAVAILABLE";
 
     return JSON.stringify(
       {
@@ -4048,19 +4589,45 @@ export class FileWorkerManager {
       const srcText = fs.readFileSync(absPath, "utf-8");
       const srcLines = srcText.split(/\r?\n/);
       const session = await this.ensureSession(leanRoot);
+      const uri = pathToFileURL(absPath).href;
+      const priorFile = session.openFiles.get(absPath);
+      const priorEntry = session.diagnostics.get(uri);
+      const priorProgress = session.progress?.get(uri);
+      const sourceFingerprint = createHash("sha256").update(srcText).digest("hex").slice(0, 16);
+      const sourceWasAlreadyAnalyzed =
+        priorFile?.bytes === Buffer.byteLength(srcText, "utf-8") &&
+        priorFile.hash === sourceFingerprint &&
+        priorEntry !== undefined &&
+        priorProgress?.pending === 0;
       const startedAt = Date.now();
-      const uri = this.syncDocument(session, absPath);
+      this.syncDocument(session, absPath);
+      const syncedFile = session.openFiles.get(absPath);
+      const canReuseCompletedAnalysis = sourceWasAlreadyAnalyzed &&
+        syncedFile?.bytes === Buffer.byteLength(srcText, "utf-8") &&
+        syncedFile.hash === sourceFingerprint;
       const deadline = startedAt + Math.max(250, maxWaitMs);
       let entry = session.diagnostics.get(uri);
       const currentSession = () => this.sessions.get(leanRoot) === session;
+      const currentFileVersion = () => session.openFiles.get(absPath)?.version;
+      const versionIsCurrent = (version: number | null | undefined) => {
+        const current = currentFileVersion();
+        if (current === undefined) return false;
+        // If the LSP omits versions, tolerate it only for the initial didOpen.
+        // After an edit, unversioned progress cannot safely certify this source.
+        if (version == null) return current === 1;
+        return version === current;
+      };
       const analysisComplete = () => {
+        if (canReuseCompletedAnalysis) return true;
         const progress = session.progress?.get(uri);
         return (
           progress !== undefined &&
           progress.ts >= startedAt &&
           progress.pending === 0 &&
+          versionIsCurrent(progress.version) &&
           entry !== undefined &&
-          entry.ts >= startedAt
+          entry.ts >= startedAt &&
+          versionIsCurrent(entry.version)
         );
       };
       while (currentSession() && !analysisComplete() && Date.now() < deadline) {
@@ -4198,7 +4765,7 @@ export class FileWorkerManager {
         textDocument: { uri },
         position: { line: targetIdx, character: beforeCol - 1 },
       }).catch(() => null);
-      const goalBefore = beforeRes?.rendered || (Array.isArray(beforeRes?.goals) ? beforeRes.goals.join("\n\n") : "");
+      const goalBefore = plainGoalText(beforeRes);
       const hashBefore = computeGoalShapeHash(goalBefore);
 
       try {
@@ -4225,7 +4792,7 @@ export class FileWorkerManager {
             position: { line: lastSnippetLineIdx, character: Math.max(0, endCol - 1) },
           }).catch(() => null);
 
-          const goalAfter = afterRes?.rendered || (Array.isArray(afterRes?.goals) ? afterRes.goals.join("\n\n") : "");
+          const goalAfter = plainGoalText(afterRes);
           const hashAfter = computeGoalShapeHash(goalAfter);
           const currentRawDiags = session.diagnostics.get(uri)?.diags ?? [];
           const currentDiags: DiagnosticKeyEntry[] = currentRawDiags.map((d: any) => ({
@@ -4243,13 +4810,18 @@ export class FileWorkerManager {
           );
           const hasErrors = filteredDiags.some((d) => d.severity === 1);
           const solved = hashAfter === "SOLVED" && !hasErrors;
-          const noOp = hashBefore === hashAfter && hashBefore !== "SOLVED";
+          const noOp =
+            goalBefore !== null &&
+            goalAfter !== null &&
+            hashBefore === hashAfter &&
+            hashBefore !== "SOLVED" &&
+            hashBefore !== "UNAVAILABLE";
 
           results.push({
             snippet,
             mode: "lsp",
-            goalBefore: goalBefore || "|- (active goal)",
-            goalAfter: goalAfter || (solved ? "no goals" : ""),
+            goalBefore: goalBefore ?? "",
+            goalAfter: goalAfter === null ? "" : (goalAfter || (solved ? "no goals" : "")),
             goalShapeHashBefore: hashBefore,
             goalShapeHashAfter: hashAfter,
             noOp,
@@ -5286,7 +5858,7 @@ export class McpServer {
     this.ileanIndex = new Lean4IleanIndex(projectRoot, this.leanContext);
     this.ileanIndex.refresh();
     this.lakeManager = new LakeServerManager(projectRoot, this.leanContext, options);
-    this.kuzuGraph = new KuzuKnowledgeGraph(undefined, { workspaceRoot: projectRoot });
+    this.kuzuGraph = new KuzuKnowledgeGraph();
   }
 
   /** Atomically re-bind admitted context across both live LSP sessions and the .ilean index (NavigationLifecycle ReAdmitContext). */
@@ -5317,6 +5889,173 @@ export class McpServer {
     return this.lakeManager.resolveTargetPath(filePath);
   }
 
+  private resolveConfinedLeanFile(rawPath: unknown, op: string): string {
+    if (typeof rawPath !== "string" || rawPath.length === 0 || rawPath.length > 4096 || /[\0\r\n]/.test(rawPath)) {
+      throw new Error(`${op}: 'filePath' must be a non-empty path string`);
+    }
+    if (path.extname(rawPath).toLowerCase() !== ".lean") {
+      throw new Error(`${op}: expected a .lean source file`);
+    }
+    const resolved = this.resolveTargetPath(rawPath);
+    let real: string;
+    try { real = fs.realpathSync(resolved); } catch {
+      throw new Error(`${op}: file not found: ${rawPath}`);
+    }
+    const roots = [this.projectRoot, ...(this.leanContext?.moduleRoots ?? [])].map((root) => {
+      try { return fs.realpathSync(root); } catch { return path.resolve(root); }
+    });
+    if (!roots.some((root) => real === root || real.startsWith(root + path.sep))) {
+      throw new Error(`${op}: file is outside the project and admitted module roots`);
+    }
+    const stat = fs.statSync(real);
+    if (!stat.isFile()) throw new Error(`${op}: expected a regular .lean source file`);
+    if (stat.size > 4 * 1024 * 1024) throw new Error(`${op}: source exceeds the 4 MiB limit`);
+    return real;
+  }
+
+  private async codeActions(args: any): Promise<string> {
+    const filePath = this.resolveConfinedLeanFile(args?.filePath ?? args?.path ?? args?.file, "lean_code_actions");
+    const line = Number(args?.line);
+    if (!Number.isInteger(line) || line < 1) throw new Error("lean_code_actions: 'line' must be a positive integer (1-based)");
+    const col = args?.col === undefined && args?.character === undefined ? 1 : Number(args.col ?? args.character);
+    if (!Number.isInteger(col) || col < 1) throw new Error("lean_code_actions: 'col' must be a positive integer (1-based)");
+    const endLine = args?.endLine === undefined ? undefined : Number(args.endLine);
+    const endCol = args?.endCol === undefined ? undefined : Number(args.endCol);
+    return this.lakeManager.getCodeActions(filePath, line, col, endLine, endCol);
+  }
+
+  private async getWidgets(args: any): Promise<string> {
+    const filePath = this.resolveConfinedLeanFile(args?.filePath ?? args?.path ?? args?.file, "lean_get_widgets");
+    const line = Number(args?.line);
+    const col = Number(args?.col ?? args?.character);
+    if (!Number.isInteger(line) || line < 1) throw new Error("lean_get_widgets: 'line' must be a positive integer (1-based)");
+    if (!Number.isInteger(col) || col < 1) throw new Error("lean_get_widgets: 'col' must be a positive integer (1-based)");
+    return this.lakeManager.getWidgets(filePath, line, col);
+  }
+
+  private async getWidgetSource(args: any): Promise<string> {
+    const filePath = this.resolveConfinedLeanFile(args?.filePath ?? args?.path ?? args?.file, "lean_get_widget_source");
+    const rawHash = args?.javascriptHash ?? args?.hash;
+    const javascriptHash = typeof rawHash === "string"
+      ? rawHash
+      : (typeof rawHash === "number" && Number.isSafeInteger(rawHash) ? String(rawHash) : "");
+    if (!/^\d+$/.test(javascriptHash)) {
+      throw new Error("lean_get_widget_source: 'javascriptHash' must be a decimal string");
+    }
+    const line = args?.line === undefined ? 1 : Number(args.line);
+    const col = args?.col === undefined && args?.character === undefined ? 1 : Number(args.col ?? args.character);
+    if (!Number.isInteger(line) || line < 1) throw new Error("lean_get_widget_source: 'line' must be a positive integer (1-based)");
+    if (!Number.isInteger(col) || col < 1) throw new Error("lean_get_widget_source: 'col' must be a positive integer (1-based)");
+    return this.lakeManager.getWidgetSource(filePath, javascriptHash, line, col);
+  }
+
+  private async hammerPremise(args: any): Promise<string> {
+    const filePath = this.resolveConfinedLeanFile(args?.filePath ?? args?.path ?? args?.file, "lean_hammer_premise");
+    const line = Number(args?.line);
+    const col = Number(args?.col ?? args?.character);
+    if (!Number.isInteger(line) || line < 1) throw new Error("lean_hammer_premise: 'line' must be a positive integer (1-based)");
+    if (!Number.isInteger(col) || col < 1) throw new Error("lean_hammer_premise: 'col' must be a positive integer (1-based)");
+    const numResults = args?.numResults === undefined ? 32 : Number(args.numResults);
+    if (!Number.isInteger(numResults) || numResults < 1 || numResults > 100) {
+      throw new Error("lean_hammer_premise: 'numResults' must be an integer from 1 to 100");
+    }
+    const timeoutMs = process.env.LEAN_HAMMER_TIMEOUT_MS === undefined
+      ? 15_000
+      : Number(process.env.LEAN_HAMMER_TIMEOUT_MS);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000) {
+      throw new Error("lean_hammer_premise: LEAN_HAMMER_TIMEOUT_MS must be an integer from 1000 to 120000");
+    }
+    const goal = extractGoalText(await this.lakeManager.getGoal(filePath, line, col));
+    if (!goal) throw new Error(`lean_hammer_premise: no active goal at ${filePath}:${line}:${col}`);
+    const baseUrl = process.env.LEAN_HAMMER_URL || "http://leanpremise.net";
+    const premises = await requestHammerPremises(goal, { baseUrl, numResults, timeoutMs });
+    return JSON.stringify(premises, null, 2);
+  }
+
+  private async build(args: any): Promise<string> {
+    const clean = args?.clean === true;
+    const fetchCache = args?.fetchCache === true || args?.fetch_cache === true;
+    const timeoutMs = process.env.LEAN_BUILD_TIMEOUT_MS === undefined
+      ? 600_000
+      : Number(process.env.LEAN_BUILD_TIMEOUT_MS);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 3_600_000) {
+      throw new Error("lean_build: LEAN_BUILD_TIMEOUT_MS must be an integer from 1000 to 3600000");
+    }
+    return this.lakeManager.buildProject({ clean, fetchCache, timeoutMs });
+  }
+
+  private async fileOutline(args: any): Promise<string> {
+    const rawPath = args?.filePath ?? args?.path ?? args?.file;
+    if (typeof rawPath !== "string" || rawPath.length === 0 || rawPath.length > 4096 || /[\0\r\n]/.test(rawPath)) {
+      throw new Error("lean_file_outline: 'filePath' must be a non-empty path string");
+    }
+    const maxRaw = args?.maxDeclarations ?? 200;
+    const maxDeclarations = Number(maxRaw);
+    if (!Number.isInteger(maxDeclarations) || maxDeclarations < 1 || maxDeclarations > 1000) {
+      throw new Error("lean_file_outline: 'maxDeclarations' must be an integer from 1 to 1000");
+    }
+    if (path.extname(rawPath).toLowerCase() !== ".lean") {
+      throw new Error("lean_file_outline: expected a .lean source file");
+    }
+    const resolved = this.resolveTargetPath(rawPath);
+    let real: string;
+    try { real = fs.realpathSync(resolved); } catch {
+      throw new Error(`lean_file_outline: file not found: ${rawPath}`);
+    }
+    const roots = [this.projectRoot, ...(this.leanContext?.moduleRoots ?? [])].map((root) => {
+      try { return fs.realpathSync(root); } catch { return path.resolve(root); }
+    });
+    if (!roots.some((root) => real === root || real.startsWith(root + path.sep))) {
+      throw new Error("lean_file_outline: file is outside the project and admitted module roots");
+    }
+    const stat = fs.statSync(real);
+    if (!stat.isFile()) throw new Error("lean_file_outline: expected a regular .lean source file");
+    if (stat.size > 4 * 1024 * 1024) throw new Error("lean_file_outline: source exceeds the 4 MiB limit");
+    const source = fs.readFileSync(real, "utf8");
+
+    let symbols: unknown = [];
+    let mode: string | undefined;
+    let contextCertified: boolean | undefined;
+    let lspError: string | undefined;
+    try {
+      const envelope = JSON.parse(await this.lakeManager.navigate(
+        { operation: "documentSymbol", filePath: real }, this.ileanIndex,
+      ));
+      symbols = envelope.result;
+      mode = envelope.mode;
+      contextCertified = envelope.contextCertified;
+    } catch (err: any) {
+      lspError = String(err?.message || err).slice(0, 300);
+    }
+    const outline = buildLeanFileOutline(source, symbols, maxDeclarations);
+    const symbolCount = Array.isArray(symbols)
+      ? symbols.length
+      : (symbols && typeof symbols === "object" && Array.isArray((symbols as any).items)
+        ? (symbols as any).items.length
+        : 0);
+    const relative = path.relative(this.projectRoot, real);
+    const displayPath = relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : real;
+    const payload: Record<string, unknown> = {
+      filePath: displayPath,
+      route: symbolCount > 0 ? "live" : "source",
+      ...(mode ? { mode, contextCertified } : {}),
+      ...(lspError ? { lspFallback: true, lspError } : {}),
+      ...outline,
+    };
+    const render = (declarations: typeof outline.declarations, truncated: boolean) =>
+      JSON.stringify({ ...payload, declarations, truncated }, null, 2);
+    let text = render(outline.declarations, outline.truncated);
+    if (Buffer.byteLength(text, "utf8") > 256 * 1024) {
+      let declarations = outline.declarations;
+      while (declarations.length > 1) {
+        declarations = declarations.slice(0, Math.max(1, Math.floor(declarations.length / 2)));
+        text = render(declarations, true);
+        if (Buffer.byteLength(text, "utf8") <= 256 * 1024) break;
+      }
+    }
+    return text;
+  }
+
   private resolveGraphSourcePath(filePath: unknown): string | undefined {
     if (filePath === undefined) return;
     if (typeof filePath !== "string" || path.extname(filePath) !== ".lean") {
@@ -5332,6 +6071,17 @@ export class McpServer {
       throw new Error("Invalid graph query file: expected a regular .lean source");
     }
     return real;
+  }
+
+  private graphAvailabilityMessage(): string | undefined {
+    const status = this.kuzuGraph.archiveStatus();
+    if (status === "unconfigured") {
+      return "No Kuzu archive configured. Set PROVER_KNOWLEDGE_KZ or KUZU_ARCHIVE_PATH before starting the server.";
+    }
+    if (status === "unavailable") {
+      return "The configured Kuzu archive could not be loaded. Check that it is readable and contains Book.csv and Section.csv.";
+    }
+    return undefined;
   }
 
   public getKuzuGraph(): KuzuKnowledgeGraph {
@@ -5447,7 +6197,7 @@ export class McpServer {
               },
               serverInfo: {
                 name: "lean-lsp-mcp",
-                version: "0.7.0",
+                version: "0.9.0",
               },
             },
           };
@@ -5508,7 +6258,7 @@ export class McpServer {
                   text: contentText,
                 },
               ],
-              isError: false,
+              isError: /^Error:\s*timeout_expired\b/m.test(contentText),
             },
           };
         }
@@ -5644,6 +6394,24 @@ export class McpServer {
 
       case "lean_navigate":
         return await this.lakeManager.navigate(args, this.ileanIndex);
+
+      case "lean_file_outline":
+        return await this.fileOutline(args);
+
+      case "lean_build":
+        return await this.build(args);
+
+      case "lean_code_actions":
+        return await this.codeActions(args);
+
+      case "lean_get_widgets":
+        return await this.getWidgets(args);
+
+      case "lean_get_widget_source":
+        return await this.getWidgetSource(args);
+
+      case "lean_hammer_premise":
+        return await this.hammerPremise(args);
 
       case "lean_term_goal":
       case "lean_plain_term_goal": {
@@ -5803,6 +6571,212 @@ export class McpServer {
           if (error instanceof LeanExecutionFailure) return error.message;
           throw error;
         }
+      }
+
+      case "lean_superopt_replay": {
+        if (args.action !== undefined && typeof args.action !== "string") {
+          throw new Error("Invalid lean_superopt_replay action: expected string");
+        }
+        if (args.superoptRoot !== undefined && typeof args.superoptRoot !== "string") {
+          throw new Error("Invalid superoptRoot: expected string");
+        }
+        if (args.backend !== undefined && typeof args.backend !== "string") {
+          throw new Error("Invalid backend: expected string");
+        }
+        const action = args.action ?? "replay";
+        if (action === "replay") {
+          if (this.leanContext?.targetVersion !== SUPEROPT_REPLAY_LEAN_VERSION) {
+            throw new Error(`environment_unavailable: admit Lean ${SUPEROPT_REPLAY_LEAN_VERSION} and ProofReplay.CompactReplay`);
+          }
+          const replay = prepareAnySuperoptReplay(args.proposal, args.irEvidence);
+          const output = await this.runLeanStdin(replay.leanSource, this.leanContext, args.timeoutMs, 30000);
+          const gate = verifyKernelAxioms(replay.symbol, output);
+          if (replay.kind === "proposal.v1") {
+            return JSON.stringify({
+              checked: gate.checked, passed: gate.passed, axioms: gate.axioms,
+              direction: replay.direction, certificate_sha256: replay.traceDigest,
+              candidate_source_sha256: replay.candidateSourceDigest,
+              scope: "closed_square_equality", ir_provenance_checked: replay.ir !== undefined,
+              ...(replay.ir ? { ir_bundle_sha256: replay.ir.bundleSha256, ir_root_expr_id: replay.ir.rootExprId } : {}),
+              source_export_rebuilt: false,
+              promotion_eligible: false, diagnostics: output,
+            });
+          }
+          return JSON.stringify({
+            checked: gate.checked,
+            passed: gate.passed,
+            axioms: gate.axioms,
+            schema_version: "lean-kernel-superopt.discovery.v1",
+            symbol: replay.symbol,
+            scope: "multi_step_compact_v1",
+            improved: replay.improved,
+            step_count: replay.stepCount,
+            certificate_sha256: replay.traceDigest,
+            candidate_source_sha256: replay.candidateSourceDigest,
+            ir_provenance_checked: replay.ir !== undefined,
+            ...(replay.ir ? { ir_bundle_sha256: replay.ir.bundleSha256, ir_root_expr_id: replay.ir.rootExprId } : {}),
+            source_export_rebuilt: false,
+            promotion_eligible: false,
+            diagnostics: output,
+          });
+        }
+        if (action === "discover") {
+          if (args.verifyLean === true && this.leanContext?.targetVersion !== SUPEROPT_REPLAY_LEAN_VERSION) {
+            throw new Error(`environment_unavailable: admit Lean ${SUPEROPT_REPLAY_LEAN_VERSION} and ProofReplay.CompactReplay`);
+          }
+          const discovery = await runSuperoptDiscoverRewrites({
+            irBundle: args.irBundle ?? args.proposal,
+            backend: args.backend,
+            maxIterations: args.maxIterations,
+            maxNodes: args.maxNodes,
+            maxClasses: args.maxClasses,
+            portfolioLimit: args.portfolioLimit,
+            superoptRoot: args.superoptRoot,
+            timeoutMs: args.timeoutMs,
+            abort: this.kernelCensusAbort.signal,
+          });
+          if (args.verifyLean === true) {
+            const replay = prepareDiscoveryReplay(discovery, args.irEvidence);
+            const output = await this.runLeanStdin(replay.leanSource, this.leanContext, args.timeoutMs, 30000);
+            const gate = verifyKernelAxioms(SUPEROPT_DISCOVERY_SYMBOL, output);
+            const primaryVerification = {
+              verified: gate.checked && gate.passed,
+              checked: gate.checked,
+              passed: gate.passed,
+              axioms: gate.axioms,
+              symbol: SUPEROPT_DISCOVERY_SYMBOL,
+              diagnostics: output,
+            };
+
+            let nextDiscovery: Record<string, unknown> = discovery;
+            const candidateVerifications: Array<typeof primaryVerification> = [];
+            const rawPortfolio = discovery.tied_portfolio;
+            if (
+              rawPortfolio !== null &&
+              typeof rawPortfolio === "object" &&
+              !Array.isArray(rawPortfolio) &&
+              Array.isArray((rawPortfolio as Record<string, unknown>).candidates)
+            ) {
+              const portfolioObj = rawPortfolio as Record<string, unknown>;
+              const rawCandidates = portfolioObj.candidates as unknown[];
+              const verifiedCandidates: Record<string, unknown>[] = [];
+              for (const rawCand of rawCandidates) {
+                if (rawCand === null || typeof rawCand !== "object" || Array.isArray(rawCand)) {
+                  throw new Error("Invalid tied_portfolio candidate: expected object");
+                }
+                const cand = rawCand as Record<string, unknown>;
+                const candEnvelope = {
+                  ...cand,
+                  schema_version: cand.schema_version ?? discovery.schema_version,
+                  entry_decl: cand.entry_decl ?? discovery.entry_decl,
+                  ir_bundle_sha256: cand.ir_bundle_sha256 ?? discovery.ir_bundle_sha256,
+                  old_term: cand.old_term ?? discovery.old_term,
+                };
+                const candReplay = prepareDiscoveryReplay(candEnvelope, args.irEvidence);
+                let candVerification: typeof primaryVerification;
+                if (candReplay.leanSource === replay.leanSource) {
+                  candVerification = {
+                    ...primaryVerification,
+                    axioms: [...primaryVerification.axioms],
+                  };
+                } else {
+                  const candOutput = await this.runLeanStdin(candReplay.leanSource, this.leanContext, args.timeoutMs, 30000);
+                  const candGate = verifyKernelAxioms(SUPEROPT_DISCOVERY_SYMBOL, candOutput);
+                  candVerification = {
+                    verified: candGate.checked && candGate.passed,
+                    checked: candGate.checked,
+                    passed: candGate.passed,
+                    axioms: candGate.axioms,
+                    symbol: SUPEROPT_DISCOVERY_SYMBOL,
+                    diagnostics: candOutput,
+                  };
+                }
+                candidateVerifications.push(candVerification);
+                verifiedCandidates.push({
+                  ...cand,
+                  lean_verification: candVerification,
+                });
+              }
+              nextDiscovery = {
+                ...discovery,
+                tied_portfolio: {
+                  ...portfolioObj,
+                  candidates: verifiedCandidates,
+                },
+              };
+            }
+
+            const allVerified =
+              primaryVerification.verified && candidateVerifications.every((v) => v.verified);
+            const allChecked =
+              primaryVerification.checked && candidateVerifications.every((v) => v.checked);
+            const allPassed =
+              primaryVerification.passed && candidateVerifications.every((v) => v.passed);
+            const allAxioms = Array.from(
+              new Set([
+                ...primaryVerification.axioms,
+                ...candidateVerifications.flatMap((v) => v.axioms),
+              ]),
+            );
+            const failedCandidateDiagnostics = candidateVerifications
+              .map((v, idx) =>
+                v.verified ? null : `[tied_portfolio.candidates[${idx}]]: ${v.diagnostics}`,
+              )
+              .filter((x): x is string => x !== null);
+            const aggregateDiagnostics =
+              failedCandidateDiagnostics.length > 0
+                ? [primaryVerification.diagnostics, ...failedCandidateDiagnostics].filter(Boolean).join("\n")
+                : primaryVerification.diagnostics;
+
+            return JSON.stringify({
+              ...nextDiscovery,
+              lean_verification: {
+                verified: allVerified,
+                checked: allChecked,
+                passed: allPassed,
+                axioms: allAxioms,
+                symbol: SUPEROPT_DISCOVERY_SYMBOL,
+                diagnostics: aggregateDiagnostics,
+                ...(candidateVerifications.length > 0
+                  ? {
+                      portfolio_checked_count: candidateVerifications.length,
+                      portfolio_verified_count: candidateVerifications.filter((v) => v.verified).length,
+                    }
+                  : {}),
+              },
+            });
+          }
+          return JSON.stringify(discovery);
+        }
+        if (action === "pmu_calibrate") {
+          const calibrated = await runSuperoptPmuCalibrate({
+            pmuPayload: args.pmuPayload,
+            superoptRoot: args.superoptRoot,
+            timeoutMs: args.timeoutMs,
+            abort: this.kernelCensusAbort.signal,
+          });
+          return JSON.stringify(calibrated);
+        }
+        if (action === "validate_ir") {
+          const validated = await runSuperoptValidateIr({
+            irBundle: args.irBundle ?? args.proposal,
+            superoptRoot: args.superoptRoot,
+            timeoutMs: args.timeoutMs,
+            abort: this.kernelCensusAbort.signal,
+          });
+          return JSON.stringify(validated);
+        }
+        if (action === "trace_select") {
+          const selected = await runSuperoptTraceSelect({
+            tracePayload: args.tracePayload,
+            backend: args.backend,
+            superoptRoot: args.superoptRoot,
+            timeoutMs: args.timeoutMs,
+            abort: this.kernelCensusAbort.signal,
+          });
+          return JSON.stringify(selected);
+        }
+        throw new Error(`Unsupported lean_superopt_replay action: ${action}`);
       }
 
       case "lean_diagnostics": {
@@ -6107,11 +7081,21 @@ export class McpServer {
         } else if (source === "symbol") {
           return formatWithDetail(await this.executeTool("lean_lookup_symbol", { symbol: query }));
         } else if (source === "graph") {
-          const sections = this.kuzuGraph.search(String(query), limit);
-          const concepts = this.kuzuGraph.searchConcepts(String(query), limit);
-          const zettels = this.kuzuGraph.searchZettels(String(query), limit);
+          const unavailable = this.graphAvailabilityMessage();
+          if (unavailable) return unavailable;
+          const graphLimit = clampInt(limit, 1, 50, 10);
+          const sections = this.kuzuGraph.search(String(query), graphLimit);
+          const concepts = this.kuzuGraph.searchConcepts(String(query), graphLimit);
+          const zettels = this.kuzuGraph.searchZettels(String(query), graphLimit);
           if (sections.length === 0 && concepts.length === 0 && zettels.length === 0) {
-            return "No matching sections found in Kuzu knowledge graph.";
+            return "No matching sections, concepts or zettels in the configured Kuzu archive.";
+          }
+          if (detail === "summary") {
+            return [
+              ...sections.map(r => `Section: ${r.sectionId} | ${r.sectionTitle}`),
+              ...concepts.map(c => `Concept: ${c.id} | ${c.name}`),
+              ...zettels.map(z => `Zettel: ${z.id} | ${z.title}`),
+            ].join("\n");
           }
           const blocks: string[] = [];
           for (const r of sections) {
@@ -6804,7 +7788,7 @@ export class McpServer {
         for (const file of filesToScan) {
           const content = fs.readFileSync(file, "utf-8");
           const relFile = path.relative(this.projectRoot, file).replace(/\\/g, "/");
-          const fidReport = auditLeanProofFidelity(content);
+          const fidReport = auditLeanProofFidelity(content, { projectRoot: path.dirname(file) });
           for (const d of fidReport.diagnostics) {
             fidelityFindings.push({ ...d, file: relFile });
           }
@@ -7083,15 +8067,21 @@ export class McpServer {
         } else if (stat.isFile() && absTarget.endsWith(".lean")) {
           filesToScan.push(absTarget);
         }
+        const rawProfile = String(args.profile || "kernel").toLowerCase();
+        const profile = rawProfile === "default" ? "default" : rawProfile === "sair" ? "sair" : "kernel";
         const allDiags: Array<ProofFidelityDiagnostic & { file: string }> = [];
         const allWasmDiags: Array<any> = [];
-        const allSairDiags: Array<any> = [];
+        const allKernelDiags: Array<any> = [];
         let totalTheorems = 0;
         let totalBoolDefs = 0;
         for (const file of filesToScan) {
           const relPath = path.relative(this.projectRoot, file).replace(/\\/g, "/");
           const content = fs.readFileSync(file, "utf-8");
-          const rep = auditLeanProofFidelity(content);
+          const rep = auditLeanProofFidelity(content, {
+            profile,
+            projectRoot: path.dirname(file),
+            configPath: args.configPath ? String(args.configPath) : undefined,
+          });
           totalTheorems += rep.theoremsScanned;
           totalBoolDefs += rep.boolDefsScanned;
           for (const d of rep.diagnostics) {
@@ -7100,32 +8090,34 @@ export class McpServer {
           for (const wd of rep.wasmDiagnostics) {
             allWasmDiags.push({ ...wd, file: relPath });
           }
-          for (const sd of rep.sairDiagnostics) {
-            allSairDiags.push({ ...sd, file: relPath });
+          for (const kd of rep.kernelDiagnostics) {
+            allKernelDiags.push({ ...kd, file: relPath });
           }
         }
         const format = String(args.format || "markdown").toLowerCase();
         if (format === "json") {
           return JSON.stringify({
             target: targetPath,
+            profile,
             modulesScanned: filesToScan.length,
             theoremsScanned: totalTheorems,
             boolDefsScanned: totalBoolDefs,
             clean: allDiags.length === 0,
             diagnostics: allDiags,
             wasmDiagnostics: allWasmDiags,
-            sairDiagnostics: allSairDiags,
+            kernelDiagnostics: allKernelDiags,
           }, null, 2);
         }
         const out = [
           `# Lean Proof Fidelity Audit: ${targetPath}`,
+          `- **Profile**: \`${profile}\``,
           `- **Status**: ${allDiags.length === 0 ? "PASS (Zero Specification/Vacuity Defects)" : `WARN (${allDiags.length} Defect(s) Detected)`}`,
           `- **Scanned Modules**: ${filesToScan.length}`,
           `- **Scanned Theorems**: ${totalTheorems}`,
           `- **Scanned Bool Checkers**: ${totalBoolDefs}`,
           `- **Total Findings**: ${allDiags.length}`,
           `- **WASM Soundness/Fidelity Certificates**: ${allWasmDiags.length}`,
-          `- **SAIR 37-Law Diagnostics**: ${allSairDiags.length}`,
+          `- **Kernel 37-Law Diagnostics**: ${allKernelDiags.length}`,
         ];
         if (allDiags.length > 0) {
           out.push("", "## Findings");
@@ -7133,10 +8125,10 @@ export class McpServer {
             out.push(`- **[${d.kind}]** \`${d.theoremName}\` (\`${d.file}:${d.line}\`): ${d.summary} *Hint: ${d.remediationHint}*`);
           }
         }
-        if (allSairDiags.length > 0) {
-          out.push("", "## SAIR 37-Law Diagnostics");
-          for (const sd of allSairDiags) {
-            out.push(`- **[${sd.code}]** \`${sd.theoremName || "(module)"}\` (\`${sd.file}:${sd.line}\`): ${sd.message}`);
+        if (allKernelDiags.length > 0) {
+          out.push("", "## Kernel 37-Law Diagnostics");
+          for (const kd of allKernelDiags) {
+            out.push(`- **[${kd.code}]** \`${kd.theoremName || "(module)"}\` (\`${kd.file}:${kd.line}\`): ${kd.message}`);
           }
         }
         return out.join("\n");
@@ -7759,6 +8751,8 @@ export class McpServer {
         } else if (action === "graph_neighborhood") {
           const sectionId = args.sectionId || args.symbol || args.query;
           if (!sectionId) throw new Error("Missing required argument: 'sectionId' or 'symbol'");
+          const unavailable = this.graphAvailabilityMessage();
+          if (unavailable) return unavailable;
           const n = this.kuzuGraph.getNeighborhood(sectionId);
           if (!n.section) return `Section '${sectionId}' not found in Kuzu knowledge graph.`;
           return [
@@ -7769,6 +8763,42 @@ export class McpServer {
             `- **Adjacent Sections (${n.siblings.length}):**`,
             ...n.siblings.map(s => `  * [${s.id === n.section?.id ? "CURRENT" : "SIBLING"}] \`${s.id}\`: ${s.title}`),
           ].join("\n");
+        } else if (action === "dag_schedule") {
+          const rawFile = args.filePath ? String(args.filePath).trim() : "";
+          if (!rawFile) throw new Error("Missing required argument: 'filePath' for action='dag_schedule'");
+          const absPath = this.resolveTargetPath(rawFile);
+          if (!fs.existsSync(absPath)) {
+            throw new Error(`Blueprint file not found: ${absPath}`);
+          }
+          const src = fs.readFileSync(absPath, "utf-8");
+          const dag = parseBlueprintSorryUsingDag(src);
+          const failedNodes = Array.isArray(args.failedNodes)
+            ? args.failedNodes.map((x: unknown) => String(x))
+            : [];
+          const refinement =
+            failedNodes.length > 0 ? buildGlobalRefinementFeedback(dag, failedNodes) : null;
+          const slicedContext =
+            args.symbol && dag.nodes.some((n) => n.name === String(args.symbol))
+              ? sliceIsolatedLemmaContext(src, dag, String(args.symbol))
+              : undefined;
+          if (String(args.format || "markdown").toLowerCase() === "json") {
+            return JSON.stringify({ dag, refinement, slicedContext }, null, 2);
+          }
+          const lines = [
+            `# Goedel-Architect Blueprint DAG Schedule: ${path.basename(absPath)}`,
+            `- **Acyclic:** ${dag.isAcyclic}`,
+            `- **Nodes:** ${dag.nodes.length} (${dag.unprovedNodes.length} unproved)`,
+            `- **Sink Theorems:** ${dag.sinks.join(", ") || "none"}`,
+            `- **Parallel Proving Waves (${dag.waves.length}):**`,
+            ...dag.waves.map((w, idx) => `  * Wave ${idx}: ${w.join(", ")}`),
+          ];
+          if (!dag.isAcyclic) {
+            lines.push(`- **Cycles Detected:** ${dag.cycles.map((c) => c.join(" -> ")).join("; ")}`);
+          }
+          if (refinement) {
+            lines.push(`- **Global Refinement:** ${refinement.recommendation}`);
+          }
+          return lines.join("\n");
         } else {
           return await this.executeTool("lean_blueprint_status", args);
         }
@@ -7824,7 +8854,7 @@ export class McpServer {
             trackCsimp: args.trackCsimp,
             strictZeroProp: args.strictZeroProp,
             permittedAxioms: args.permittedAxioms,
-            filePath: args.filePath ?? (typeof target === "string" && target.endsWith(".lean") ? target : undefined),
+            filePath: args.filePath ?? args.path ?? args.file ?? (typeof target === "string" && target.endsWith(".lean") ? target : undefined),
             format: args.format,
           });
         } else if (action === "proof_clones" || action === "clones") {
@@ -7842,10 +8872,12 @@ export class McpServer {
             mpzThreshold: args.mpzThreshold,
             format: args.format,
           });
-        } else if (action === "proof_fidelity" || action === "fidelity_audit" || action === "sair_audit") {
+        } else if (action === "proof_fidelity" || action === "fidelity_audit" || action === "kernel_audit") {
           return await this.executeTool("lean_proof_fidelity_audit", {
             targetPath: target,
-            format: args.format || (action === "sair_audit" ? "json" : undefined),
+            profile: args.profile,
+            configPath: args.configPath,
+            format: args.format || (action === "kernel_audit" ? "json" : undefined),
           });
         } else {
           return await this.executeTool("lean_module_census", {
@@ -7985,6 +9017,8 @@ export class McpServer {
           rankBySize: args.rankBySize !== undefined ? Boolean(args.rankBySize) : undefined,
           groupSize: args.groupSize !== undefined ? Number(args.groupSize) : undefined,
           maxVerificationAttempts: args.maxVerificationAttempts !== undefined ? Number(args.maxVerificationAttempts) : undefined,
+          configPath: args.configPath !== undefined ? String(args.configPath) : undefined,
+          noGrind: args.noGrind !== undefined ? Boolean(args.noGrind) : undefined,
           format: (args.format === "markdown" ? "markdown" : "json") as AutoSlimOptions["format"],
         };
         return filePaths.length > 0
@@ -8036,7 +9070,9 @@ export class McpServer {
           filePath: resolvedFile,
           source: typeof args.source === "string" ? args.source : undefined,
           format: args.format === "markdown" ? "markdown" : "json",
-          index: this.ileanIndex,
+          index: resolvedFile
+            ? this.ileanIndex.getProjectConeIndex(this.lakeManager.findLeanRoot(resolvedFile))
+            : this.ileanIndex,
         });
         return args.format === "markdown" ? res.summary : JSON.stringify(res, null, 2);
       }
@@ -8089,10 +9125,7 @@ export class McpServer {
       if (fs.existsSync(absPath)) {
         if (!proofText && line > 0) {
           try {
-            const srcLines = fs.readFileSync(absPath, "utf-8").split(/\r?\n/);
-            const startIdx = Math.max(0, line - 1);
-            const endIdx = Math.min(srcLines.length, startIdx + 25);
-            proofText = srcLines.slice(startIdx, endIdx).join("\n");
+            proofText = extractLeanProofWindow(fs.readFileSync(absPath, "utf-8"), line);
           } catch {
             // ignore read error
           }
@@ -8339,9 +9372,9 @@ export class McpServer {
 
   private async runLeanStdin(
     code: string,
-    context: LeanContext | undefined,
+    context: LeanContext | undefined = this.leanContext,
     timeoutMsArg?: unknown,
-    executionRoot: string = this.projectRoot
+    maxTimeoutMs: number = 120000
   ): Promise<string> {
     const invocation = planLeanInvocation(executionRoot, ["--stdin"], context);
     const unavailable = leanContextUnavailable(invocation);
@@ -8349,9 +9382,10 @@ export class McpServer {
     const rawDefaultTimeout = Number(process.env.LEAN_RUN_CODE_TIMEOUT_MS);
     const defaultTimeoutMs =
       Number.isInteger(rawDefaultTimeout) && rawDefaultTimeout >= 1000 ? rawDefaultTimeout : 30000;
-    const timeoutMs = clampInt(timeoutMsArg, 1000, 120000, defaultTimeoutMs);
+    const ceiling = Math.max(1000, maxTimeoutMs);
+    const timeoutMs = clampInt(timeoutMsArg, 1000, ceiling, defaultTimeoutMs);
 
-    if (invocation.via === "explicit" || Boolean((execFileSync as any)?.mock)) {
+    if (Boolean((execFileSync as any)?.mock)) {
       try {
         const out = execFileSync(invocation.command, invocation.args, {
           input: code,
