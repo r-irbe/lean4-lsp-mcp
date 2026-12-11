@@ -354,7 +354,7 @@ console.log("Running SOTA Upgrades Test Suite...");
       "prioritizes and merges `*-domain-deltas.md` in skills-overrides/skills/"
     );
 
-    // Verify 5 canonical roles cover all 28 MCP tools + skill_aliases & packs resolution
+    // Verify the five canonical roles' tool coverage, and resolve aliases and pack skills.
     const toolkit = path.join(tmpDir, "skills");
     const registry = path.join(toolkit, "agents", "facets", "registry.json");
     const verificationSkill = path.join(toolkit, "skills", "lean-verification-gate", "SKILL.md");
@@ -403,6 +403,13 @@ console.log("Running SOTA Upgrades Test Suite...");
       );
       for (const t of rp.allowedTools) allCoveredTools.add(t);
     }
+    const listedTools = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const advertisedTools = new Set(listedTools.result.tools.map(({ name }) => name));
+    const toolsOutsideCanonicalRoles = new Set([
+      "lean_cone_query", "lean_proof_clones", "lean_kernel_whnf_hotspots", "lean_superopt_replay",
+    ]);
+    assert.deepStrictEqual(allCoveredTools, advertisedTools.difference(toolsOutsideCanonicalRoles));
+    assert.deepStrictEqual(advertisedTools.difference(allCoveredTools), toolsOutsideCanonicalRoles);
     assert.strictEqual(allCoveredTools.size, 29, `expected 5 canonical roles to cover all 29 MCP tools, got ${allCoveredTools.size}`);
 
     // 6g. lean_theorem_preflight
