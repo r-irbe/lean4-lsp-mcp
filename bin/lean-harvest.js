@@ -26,6 +26,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 function parseArgs(argv) {
   const opts = {
@@ -123,9 +124,9 @@ function getPatternForLinter(flag) {
   }
 }
 
-function runLeanOnFile(pkgDir, flag, filePath, timeoutMs) {
+function runLeanOnFile(pkgDir, flag, filePath, timeoutMs, spawnProcess) {
   return new Promise((resolve) => {
-    const child = spawn("lake", ["env", "lean", `-D${flag}=true`, filePath], {
+    const child = spawnProcess("lake", ["env", "lean", `-D${flag}=true`, filePath], {
       cwd: pkgDir,
       env: process.env,
       stdio: ["ignore", "pipe", "pipe"],
@@ -209,8 +210,8 @@ async function runPool(tasks, concurrency, workerFn) {
   return results;
 }
 
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+export async function main(argv = process.argv.slice(2), spawnProcess = spawn) {
+  const opts = parseArgs(argv);
 
   if (!opts.output) {
     console.error("error: missing output file");
@@ -257,7 +258,7 @@ async function main() {
   const allFindings = [];
 
   await runPool(totalTasks, opts.jobs, async (task) => {
-    const { output } = await runLeanOnFile(opts.pkgDir, task.flag, task.file, opts.timeoutMs);
+    const { output } = await runLeanOnFile(opts.pkgDir, task.flag, task.file, opts.timeoutMs, spawnProcess);
     const findings = parseFindings(task.flag, task.file, output);
     allFindings.push(...findings);
   });
@@ -287,7 +288,10 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error("fatal error:", err);
-  process.exit(1);
-});
+if (process.argv[1] && fs.existsSync(process.argv[1])
+    && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error("fatal error:", err);
+    process.exit(1);
+  });
+}

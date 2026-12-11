@@ -87,12 +87,12 @@ If your IDE launches MCP servers from outside your Lean repository, set `"LEAN_P
 
 ---
 
-## Complete 21-Tool Reference
+## Complete Tool Reference
 
 See [`instructions.md`](./instructions.md) for copy-paste JSON payloads and agent prompting guidelines.
 
 <details>
-<summary><b>View all 21 MCP tools and parameters</b></summary>
+<summary><b>View all MCP tools and parameters</b></summary>
 
 | Tool Name | Required Parameters | What It Does |
 | :--- | :--- | :--- |
@@ -107,7 +107,13 @@ See [`instructions.md`](./instructions.md) for copy-paste JSON payloads and agen
 | `lean_book_index_lookup` | `term` | Looks up concepts across 65+ curated theorem-proving and math textbook indexes. |
 | `lean_cross_itp_concordance` | `concept` | Maps tactics and concepts across Coq/Rocq, Isabelle, HOL Light, Agda, and Lean 4. |
 | `lean_axiom_closure` | `symbol` | Runs `#print axioms` to verify a theorem uses no `sorryAx` or custom axioms. |
-| `lean_navigate` | `operation` (+ `filePath`, `line`, `col` / `query`) | Live LSP navigation (hover, definition, typeDefinition, declaration, implementation, references, documentSymbol, workspaceSymbol/findSymbol, call hierarchy, advertise-only codeAction) plus offline `moduleImports`/`moduleImportedBy`, behind the admitted-context gate. With an admitted Lean context it runs in `exact` mode (no ambient fallback); a Lake project without admission runs `ambient` (`contextCertified:false`); anything else is refused. Refusals read `environment_unavailable: <code>: <operation>: <detail>`. `LEAN_NAV_REQUIRE_EXACT=1` (or the `requireExactNavigation` constructor option) refuses everything but `exact`. Mutations (rename, executeCommand, codeAction apply) are not exposed. |
+| `lean_file_outline` | `filePath` (optional `maxDeclarations`) | Imports and declaration names, kinds, 1-based source ranges, and type signatures. Uses live LSP `documentSymbol` ranges when available; otherwise parses the source deterministically. Reads are confined to the project and admitted module roots and bounded to 256 KiB. |
+| `lean_build` | optional `clean`, `fetchCache` | Guarded `lake clean` / `lake exe cache get` / `lake build` sequence with structured status, exit code, duration, and bounded output. Refuses concurrent builds and refreshes the LSP worker after success. |
+| `lean_code_actions` | `filePath`, `line` (optional `col` / `endLine` / `endCol`) | Read-only LSP quick fixes and resolved "Try This" edits for `simp?`, `exact?`, and `apply?`. Returns 1-based text edits and never applies them. |
+| `lean_get_widgets` | `filePath`, `line`, `col` | Panel widgets at a position via Lean RPC (proof visualizations, `#html`, custom widgets). |
+| `lean_get_widget_source` | `filePath`, `javascriptHash` (optional `line` / `col`) | JavaScript source for a widget module by its decimal hash. |
+| `lean_hammer_premise` | `filePath`, `line`, `col` (optional `numResults`) | Premise suggestions from a Lean Hammer server. Sends the goal to `LEAN_HAMMER_URL` (default `http://leanpremise.net`); use a self-hosted server for private goals. |
+| `lean_navigate` | `operation` (+ `filePath`, `line`, `col` / `query`) | Live LSP navigation (hover, definition, typeDefinition, declaration, implementation, completion, references, documentSymbol, workspaceSymbol/findSymbol, call hierarchy, advertise-only codeAction) plus offline `moduleImports`/`moduleImportedBy`, behind the admitted-context gate. With an admitted Lean context it runs in `exact` mode (no ambient fallback); a Lake project without admission runs `ambient` (`contextCertified:false`); anything else is refused. Refusals read `environment_unavailable: <code>: <operation>: <detail>`. `LEAN_NAV_REQUIRE_EXACT=1` (or the `requireExactNavigation` constructor option) refuses everything but `exact`. Mutations (rename, executeCommand, codeAction apply) are not exposed. |
 | `lean_metrics` / `lean_module_census` | `target` | Computes declaration counts, complexity metrics, and corpus censuses. |
 | `lean_blueprint` / `lean_blueprint_scaffold` | *(optional)* | Scaffolds and inspects Lean Blueprint LaTeX/dependency nodes and Zettelkasten links. |
 | `lean_proof_skeleton` | `filePath` or `symbol` | Extracts the high-level `have`/`suffices` skeleton of a proof. |

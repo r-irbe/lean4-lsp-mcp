@@ -13,6 +13,11 @@
 | Inspect expected type of a hole `_` or subterm | `lean_goal` (`target: "term"`) | ~50-200 ms | Yes |
 | Get ranked tactic advice, route hints, & static abstract-interpretation certificates (`NatSubTruncation`, `NatDivModByZero`) | `lean_goal` (`target: "altproof"`) or `lean_metrics` (`action: "altproof"`) | < 10 ms (offline) / ~100 ms (live) | Optional |
 | Get all compiler errors, warnings, & unsolved goals for a file | `lean_diagnostics` | ~100-500 ms | Yes |
+| Get imports and declaration signatures/ranges without reading the whole file | `lean_file_outline` | ~100-500 ms live, < 10 ms source fallback | Optional |
+| Build the project with optional clean/cache steps | `lean_build` | build-dependent | No (spawns `lake` directly) |
+| Get resolved “Try This” edits / quick fixes for a line | `lean_code_actions` | ~100-500 ms | Yes |
+| Inspect panel widgets / widget JavaScript at a position | `lean_get_widgets` / `lean_get_widget_source` | ~100-500 ms | Yes |
+| Get premises for `simp`/`aesop` at the current goal | `lean_hammer_premise` | server-dependent | Yes (plus premise server) |
 | Test if a theorem statement is false before proving it | `lean_counterexample_search` | ~2-15 s | No (isolated scratch process) |
 | Find where a theorem/def/structure is defined (file & line) | `lean_lookup_symbol` | < 5 ms | **No** (reads `.ilean` cache) |
 | Find what constants a declaration uses or what uses it | `lean_decl_references` | < 5 ms | **No** (reads `.ilean` cache) |
@@ -93,6 +98,15 @@ Synthesizes and executes a Plausible property test in an isolated scratch direct
   ```
 
 #### `lean_exec` (and legacy alias `lean_run_code`)
+A server serving a repository with a nested Lake project can select that project per call:
+`{"code":"import MyProject.Core\n#check Nat", "projectRoot":"path/to/lean-project"}`.
+The directory must resolve inside the served workspace. This selects its Lake
+context without rebinding other tools; a configured parent compiler context is
+not inherited by a different nested root. An explicitly supplied `context` still
+selects its exact admitted compiler and module roots. Compiler errors, timeouts,
+and unavailable environments return MCP `isError: true`; successful user output
+is never classified by searching its text for the word "Error".
+
 Runs Lean 4 code through an argument-vector invocation without creating temporary files: `lake env lean --stdin` for a Lake root, otherwise the explicitly admitted compiler.
 - **Required**: `code` (string).
 - **Optional**: `timeoutMs` (integer, default `15000`), `context` (trusted exact compiler context; see below).
