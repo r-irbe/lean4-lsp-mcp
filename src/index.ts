@@ -277,7 +277,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "lean_metrics",
-    description: "Module and project metrics: static code census, module dependency hierarchy DAG, dependency subgraphs, dual Place-Link bigraph projection, certified axiom audit, WASM proof_fidelity/SAIR audit, and AltProof elegance/tactic analysis",
+    description: "Module and project metrics: static code census, module dependency hierarchy DAG, dependency subgraphs, dual Place-Link bigraph projection, axiom source scan, WASM proof_fidelity/SAIR audit, and AltProof elegance/tactic analysis",
     inputSchema: {
       type: "object",
       properties: {
@@ -6454,16 +6454,19 @@ export class McpServer {
           return JSON.stringify({
             target: targetPath,
             clean: isClean,
+            evidence_kind: "source-text-scan",
+            transitive_axiom_closure_checked: false,
+            gate_eligible: false,
             modules_scanned: filesToScan.length,
             declarations_scanned: totalDeclarations,
             custom_axioms: customAxioms,
             sorries: sorries,
-            verdict: isClean ? "PASS: 0 custom axioms, 0 sorry" : "FAIL: violations detected"
+            verdict: isClean ? "SOURCE SCAN CLEAR: no local axiom declarations or sorry tokens detected; transitive axioms not checked" : "SOURCE SCAN FINDINGS: local axiom declarations or sorry tokens detected"
           }, null, 2);
         } else {
           const lines = [
-            `# Lean Axiom and Soundness Audit: ${targetPath}`,
-            `- **Status**: ${isClean ? "PASS (Zero Custom Axioms, Zero Sorries)" : "FAIL (Violations Detected)"}`,
+            `# Lean Axiom Source Scan: ${targetPath}`,
+            `- **Status**: ${isClean ? "SOURCE SCAN CLEAR" : "SOURCE SCAN FINDINGS"}`,
             `- **Scanned Modules**: ${filesToScan.length}`,
             `- **Scanned Declarations**: ${totalDeclarations}`,
             `- **Custom Axioms Detected**: ${customAxioms.length}`,
@@ -6484,9 +6487,7 @@ export class McpServer {
             }
           }
 
-          if (isClean) {
-            lines.push("", "Verified: Formally closed system with zero unproved goals and zero custom kernel axioms.");
-          }
+          lines.push("", "This is a source-text scan, not a compiled or transitive axiom check. Use lean_axiom_closure for declaration-level transitive axioms and apply the project axiom policy separately.");
 
           return lines.join("\n");
         }

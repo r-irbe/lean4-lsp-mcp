@@ -1,0 +1,12 @@
+{
+  "buildDir": "build",
+  "jobs": 2,
+  "maxJobs": 2,
+  "stallSecs": 120,
+  "timeoutSecs": 900,
+  "pollSecs": 10,
+  "minAvailGB": 64,
+  "cappedJobs": 32,
+  "stateDir": ".pi/harness-bridge/build",
+  "scriptPath": "scripts/build-guard.sh"
+}
