@@ -1,0 +1,741 @@
+[
+  {
+    "id": "lean4-lsp-mcp@0.8.0",
+    "name": "lean4-lsp-mcp",
+    "version": "0.8.0",
+    "size": 1957358,
+    "unpackedSize": 4512110,
+    "shasum": "55772ff6fce0772598382ad01ffcc33c8874a11c",
+    "integrity": "sha512-JCFJdFf3Znx7fiAisyjrpKYl4NzTOiJxNEmteRZdDQmEbVlAu+fc0RW2iIbDkYToP8htKijjvRkm74eqSg/83A==",
+    "filename": "lean4-lsp-mcp-0.8.0.tgz",
+    "files": [
+      {
+        "path": ".cache/kuzu-pack.json",
+        "size": 0,
+        "mode": 420
+      },
+      {
+        "path": ".cache/npm/_update-notifier-last-checked",
+        "size": 0,
+        "mode": 420
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "size": 987,
+        "mode": 420
+      },
+      {
+        "path": "CHANGELOG.md",
+        "size": 2889,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 10751,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 8875,
+        "mode": 420
+      },
+      {
+        "path": "USER_GUIDE.md",
+        "size": 4937,
+        "mode": 420
+      },
+      {
+        "path": "apm.yml",
+        "size": 328,
+        "mode": 420
+      },
+      {
+        "path": "bench/corpus.lean",
+        "size": 705,
+        "mode": 420
+      },
+      {
+        "path": "bench/driver.mjs",
+        "size": 4888,
+        "mode": 420
+      },
+      {
+        "path": "bench/README.md",
+        "size": 1778,
+        "mode": 420
+      },
+      {
+        "path": "bench/results.json",
+        "size": 4498,
+        "mode": 420
+      },
+      {
+        "path": "bench/stdio_probe.mjs",
+        "size": 3095,
+        "mode": 420
+      },
+      {
+        "path": "bin/lean-analyzer",
+        "size": 795032,
+        "mode": 493
+      },
+      {
+        "path": "bin/lean-architecture.mjs",
+        "size": 7447,
+        "mode": 420
+      },
+      {
+        "path": "bin/lean-harvest.js",
+        "size": 9090,
+        "mode": 493
+      },
+      {
+        "path": "bin/lean-lsp-mcp.js",
+        "size": 3042,
+        "mode": 493
+      },
+      {
+        "path": "bin/lean-rules.js",
+        "size": 15660,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/book-indexes/avigad-lamr-2024.index.json",
+        "size": 3197,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/book-indexes/avigad-massot-mathematics-in-lean.index.json",
+        "size": 1415,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/book-indexes/bertot-casteran-coqart-2004.index.json",
+        "size": 2802,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/book-indexes/blanchette-logical-verification-2025.index.json",
+        "size": 3321,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/book-indexes/chlipala-cpdt-2013.index.json",
+        "size": 3756,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/book-indexes/cousot-abstract-interpretation-2021.index.json",
+        "size": 11111,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/book-indexes/harrison-logic-2009.index.json",
+        "size": 2665,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/book-indexes/megill-wheeler-metamath-2019.index.json",
+        "size": 1356,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/book-indexes/nipkow-klein-concrete-semantics-2014.index.json",
+        "size": 1372,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/book-indexes/pierce-software-foundations-lf-2024.index.json",
+        "size": 2851,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/cross-itp-concordance.v1.json",
+        "size": 117725,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/handbook-tables.v1.json",
+        "size": 590618,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/MANIFEST.json",
+        "size": 2573,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/master-authority-index.json",
+        "size": 215075,
+        "mode": 420
+      },
+      {
+        "path": "data/itp-ontology/README.md",
+        "size": 887,
+        "mode": 420
+      },
+      {
+        "path": "data/lean_analyzer.wasm",
+        "size": 102368,
+        "mode": 493
+      },
+      {
+        "path": "dist/abstract_interpreter.d.ts",
+        "size": 14111,
+        "mode": 420
+      },
+      {
+        "path": "dist/abstract_interpreter.js",
+        "size": 88106,
+        "mode": 420
+      },
+      {
+        "path": "dist/bounded_cache.d.ts",
+        "size": 640,
+        "mode": 420
+      },
+      {
+        "path": "dist/bounded_cache.js",
+        "size": 1401,
+        "mode": 420
+      },
+      {
+        "path": "dist/content_limits.d.ts",
+        "size": 1279,
+        "mode": 420
+      },
+      {
+        "path": "dist/content_limits.js",
+        "size": 1950,
+        "mode": 420
+      },
+      {
+        "path": "dist/index.d.ts",
+        "size": 23814,
+        "mode": 420
+      },
+      {
+        "path": "dist/index.js",
+        "size": 368239,
+        "mode": 420
+      },
+      {
+        "path": "dist/kuzu_graph.d.ts",
+        "size": 3763,
+        "mode": 420
+      },
+      {
+        "path": "dist/kuzu_graph.js",
+        "size": 21238,
+        "mode": 420
+      },
+      {
+        "path": "dist/navigation.d.ts",
+        "size": 3972,
+        "mode": 420
+      },
+      {
+        "path": "dist/navigation.js",
+        "size": 9203,
+        "mode": 420
+      },
+      {
+        "path": "dist/project_root.d.ts",
+        "size": 5889,
+        "mode": 420
+      },
+      {
+        "path": "dist/project_root.js",
+        "size": 16819,
+        "mode": 420
+      },
+      {
+        "path": "dist/proof_fidelity_audit.d.ts",
+        "size": 1101,
+        "mode": 420
+      },
+      {
+        "path": "dist/proof_fidelity_audit.js",
+        "size": 39798,
+        "mode": 420
+      },
+      {
+        "path": "dist/single_flight.d.ts",
+        "size": 1809,
+        "mode": 420
+      },
+      {
+        "path": "dist/single_flight.js",
+        "size": 3188,
+        "mode": 420
+      },
+      {
+        "path": "dist/sota_engines.d.ts",
+        "size": 8451,
+        "mode": 420
+      },
+      {
+        "path": "dist/sota_engines.js",
+        "size": 55323,
+        "mode": 420
+      },
+      {
+        "path": "docs/assets/mechanics.png",
+        "size": 540324,
+        "mode": 420
+      },
+      {
+        "path": "docs/assets/overview.png",
+        "size": 430072,
+        "mode": 420
+      },
+      {
+        "path": "formal/navigation-lifecycle/MutNavDropSurvivor.cfg",
+        "size": 319,
+        "mode": 420
+      },
+      {
+        "path": "formal/navigation-lifecycle/MutNavLateCapture.cfg",
+        "size": 327,
+        "mode": 420
+      },
+      {
+        "path": "formal/navigation-lifecycle/MutNavNoBeforeReset.cfg",
+        "size": 310,
+        "mode": 420
+      },
+      {
+        "path": "formal/navigation-lifecycle/MutNavSpawnBeforeAdmission.cfg",
+        "size": 326,
+        "mode": 420
+      },
+      {
+        "path": "formal/navigation-lifecycle/NavigationLifecycle.tla",
+        "size": 11676,
+        "mode": 420
+      },
+      {
+        "path": "formal/navigation-lifecycle/NavLifecycleAsBuilt.cfg",
+        "size": 264,
+        "mode": 420
+      },
+      {
+        "path": "instructions.md",
+        "size": 17180,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 8492,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-blueprint-annotation-hygiene.yml",
+        "size": 688,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-classical-leak.yml",
+        "size": 967,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-max-import-depth.yml",
+        "size": 680,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-native-decide.yml",
+        "size": 760,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-raw-float.yml",
+        "size": 846,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-redundant-idempotent-tactic.yml",
+        "size": 973,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-sorry-cheat.yml",
+        "size": 512,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-trailing-tactic-semicolon.yml",
+        "size": 767,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-unanchored-unfolding.yml",
+        "size": 625,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-unbounded-gevrey-norm.yml",
+        "size": 934,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-unbounded-heartbeats.yml",
+        "size": 567,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-unbounded-logarithmic-gradient.yml",
+        "size": 896,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-unbounded-piola-drift.yml",
+        "size": 837,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-unbounded-reynolds-stress.yml",
+        "size": 925,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-unbounded-swirl-amplification.yml",
+        "size": 920,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-no-uncertified-axiom.yml",
+        "size": 860,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-p2m-card-conformance.yml",
+        "size": 1139,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-pedagogical-docstring-quality.yml",
+        "size": 674,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-proof-length.yml",
+        "size": 750,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-public-docstring-mandate.yml",
+        "size": 829,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-sair-submission-gate.yml",
+        "size": 1073,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-simp-unbundle-hazard.yml",
+        "size": 872,
+        "mode": 420
+      },
+      {
+        "path": "rules/lean-undergeneral-universe.yml",
+        "size": 871,
+        "mode": 420
+      },
+      {
+        "path": "rules/README.md",
+        "size": 6206,
+        "mode": 420
+      },
+      {
+        "path": "src/abstract_interpreter.ts",
+        "size": 86600,
+        "mode": 420
+      },
+      {
+        "path": "src/bounded_cache.ts",
+        "size": 1517,
+        "mode": 420
+      },
+      {
+        "path": "src/content_limits.ts",
+        "size": 2138,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 326427,
+        "mode": 420
+      },
+      {
+        "path": "src/kuzu_graph.ts",
+        "size": 20255,
+        "mode": 420
+      },
+      {
+        "path": "src/navigation.ts",
+        "size": 9805,
+        "mode": 420
+      },
+      {
+        "path": "src/project_root.ts",
+        "size": 17818,
+        "mode": 420
+      },
+      {
+        "path": "src/proof_fidelity_audit.ts",
+        "size": 35918,
+        "mode": 420
+      },
+      {
+        "path": "src/single_flight.ts",
+        "size": 3306,
+        "mode": 420
+      },
+      {
+        "path": "src/sota_engines.ts",
+        "size": 52885,
+        "mode": 420
+      },
+      {
+        "path": "test/test_proof_fidelity_audit.mjs",
+        "size": 5649,
+        "mode": 420
+      },
+      {
+        "path": "tests/fixtures/rules/clean.leanfix",
+        "size": 482,
+        "mode": 420
+      },
+      {
+        "path": "tests/fixtures/rules/rule-tests/lean-classical-leak-test.yml",
+        "size": 392,
+        "mode": 420
+      },
+      {
+        "path": "tests/fixtures/rules/rule-tests/lean-no-native-decide-test.yml",
+        "size": 464,
+        "mode": 420
+      },
+      {
+        "path": "tests/fixtures/rules/rule-tests/lean-proof-length-test.yml",
+        "size": 102,
+        "mode": 420
+      },
+      {
+        "path": "tests/fixtures/rules/rule-tests/lean-public-docstring-mandate-test.yml",
+        "size": 436,
+        "mode": 420
+      },
+      {
+        "path": "tests/fixtures/rules/rule-tests/lean-pure-scaled-arithmetic-test.yml",
+        "size": 183,
+        "mode": 420
+      },
+      {
+        "path": "tests/fixtures/rules/rule-tests/lean-simp-unbundle-hazard-test.yml",
+        "size": 420,
+        "mode": 420
+      },
+      {
+        "path": "tests/fixtures/rules/rule-tests/lean-undergeneral-universe-test.yml",
+        "size": 329,
+        "mode": 420
+      },
+      {
+        "path": "tests/fixtures/rules/violation.leanfix",
+        "size": 190,
+        "mode": 420
+      },
+      {
+        "path": "tests/nav_fake_lsp.mjs",
+        "size": 2701,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_abstract_interpreter.mjs",
+        "size": 16682,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_architecture.mjs",
+        "size": 1124,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_axiom_audit_scope.mjs",
+        "size": 2659,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_counterexample_verb.mjs",
+        "size": 7703,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_decl_references.mjs",
+        "size": 6554,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_diagnostics_ready.mjs",
+        "size": 8137,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_ffi_admission.mjs",
+        "size": 4501,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_file_worker_manager.mjs",
+        "size": 12680,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_handbook_tables.mjs",
+        "size": 5526,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_harvest.mjs",
+        "size": 4438,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_ilean_confinement.mjs",
+        "size": 8909,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_index_binding.mjs",
+        "size": 3993,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_lean_context.mjs",
+        "size": 7529,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_lean_environment.mjs",
+        "size": 10040,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_lean_lsp_mcp.mjs",
+        "size": 28386,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_mcp_upgrades.mjs",
+        "size": 13499,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_nav_gate.mjs",
+        "size": 7481,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_nav_operations.mjs",
+        "size": 9905,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_project_root.mjs",
+        "size": 8311,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_proof_fidelity_audit.mjs",
+        "size": 5649,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_rules_fixtures.mjs",
+        "size": 11172,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_sota_upgrades.mjs",
+        "size": 19810,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_tla_navigation_lifecycle.mjs",
+        "size": 8118,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_tranche1_modules.mjs",
+        "size": 5984,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_unicode_policy_ci.mjs",
+        "size": 8788,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_wasm_integration.mjs",
+        "size": 7357,
+        "mode": 420
+      },
+      {
+        "path": "tests/test_wasm_size_gate.mjs",
+        "size": 3124,
+        "mode": 420
+      },
+      {
+        "path": "tools/check-unicode.mjs",
+        "size": 6319,
+        "mode": 420
+      },
+      {
+        "path": "tools/check-wasm-size.mjs",
+        "size": 3324,
+        "mode": 420
+      },
+      {
+        "path": "tools/UNICODE-CI.md",
+        "size": 3585,
+        "mode": 420
+      },
+      {
+        "path": "tools/update-unicode-engine.mjs",
+        "size": 2438,
+        "mode": 420
+      },
+      {
+        "path": "tools/vendor/UNICODE-ENGINE-LICENSE.txt",
+        "size": 802,
+        "mode": 420
+      },
+      {
+        "path": "tools/vendor/unicode-policy.mjs",
+        "size": 23333,
+        "mode": 420
+      },
+      {
+        "path": "tools/vendor/unicode-policy.provenance.json",
+        "size": 722,
+        "mode": 420
+      },
+      {
+        "path": "tools/vendor/unicode-policy.source.txt",
+        "size": 23333,
+        "mode": 420
+      },
+      {
+        "path": "tsconfig.json",
+        "size": 529,
+        "mode": 420
+      }
+    ],
+    "entryCount": 145,
+    "bundled": []
+  }
+]
