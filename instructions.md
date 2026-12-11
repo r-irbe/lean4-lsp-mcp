@@ -14,6 +14,7 @@
 | Get ranked tactic advice, route hints, & static abstract-interpretation certificates (`NatSubTruncation`, `NatDivModByZero`) | `lean_goal` (`target: "altproof"`) or `lean_metrics` (`action: "altproof"`) | < 10 ms (offline) / ~100 ms (live) | Optional |
 | Get all compiler errors, warnings, & unsolved goals for a file | `lean_diagnostics` | ~100-500 ms | Yes |
 | Get imports and declaration signatures/ranges without reading the whole file | `lean_file_outline` | ~100-500 ms live, < 10 ms source fallback | Optional |
+| Build the project with optional clean/cache steps | `lean_build` | build-dependent | No (spawns `lake` directly) |
 | Get resolved “Try This” edits / quick fixes for a line | `lean_code_actions` | ~100-500 ms | Yes |
 | Inspect panel widgets / widget JavaScript at a position | `lean_get_widgets` / `lean_get_widget_source` | ~100-500 ms | Yes |
 | Get premises for `simp`/`aesop` at the current goal | `lean_hammer_premise` | server-dependent | Yes (plus premise server) |

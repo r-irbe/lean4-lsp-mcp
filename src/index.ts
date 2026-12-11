@@ -48,6 +48,7 @@ import {
 } from "./navigation.ts";
 import { runKernelCensus } from "./kernel_census.ts";
 import { buildLeanFileOutline } from "./outline.ts";
+import { runLakeBuild } from "./build.ts";
 import {
   dedupeCodeActions,
   extractGoalText,
@@ -567,6 +568,18 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["filePath"],
     },
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: "lean_build",
+    description: "Run a guarded `lake build` in the project root, optionally running `lake clean` and/or `lake exe cache get` first. Returns structured status, exit code, duration, command sequence, and bounded output. Refuses to start while another Lake build is active; successful builds restart the project's LSP worker.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clean: { type: "boolean", description: "Run `lake clean` before building (slow; default: false)" },
+        fetchCache: { type: "boolean", description: "Run `lake exe cache get` before building (network; default: false)" },
+      },
+    },
+    annotations: { readOnlyHint: false, openWorldHint: true },
   },
   {
     name: "lean_code_actions",
@@ -3994,6 +4007,49 @@ export class FileWorkerManager {
     return `resync: resent ${absPath} as version ${fileInfo.version} (${stat.size} bytes, hash ${fileInfo.hash})`;
   }
 
+  /**
+   * `lean_build`: run clean/cache/build steps under the workspace build guard.
+   * A successful build drops the project's LSP worker so the next request
+   * sees the refreshed .olean/.ilean artifacts.
+   */
+  public async buildProject(
+    options: { clean?: boolean; fetchCache?: boolean; timeoutMs?: number },
+    deps?: {
+      guard?: () => BuildLockStatus;
+      run?: typeof runLakeBuild;
+    },
+  ): Promise<string> {
+    const leanRoot = this.projectRoot;
+    const guard = (deps?.guard ?? (() => LakeBuildGuard.inspectBuildActivity(leanRoot)))();
+    if (guard.isLocked) {
+      return JSON.stringify({
+        status: "busy",
+        buildRoot: leanRoot,
+        reason: guard.detail || guard.source,
+        ...(guard.pid ? { pid: guard.pid } : {}),
+      }, null, 2);
+    }
+    const run = deps?.run ?? runLakeBuild;
+    const result = await run({
+      cwd: leanRoot,
+      clean: options.clean === true,
+      fetchCache: options.fetchCache === true,
+      timeoutMs: options.timeoutMs,
+    });
+    if (result.exitCode === 0 && !result.timedOut) {
+      this.disposeSession(leanRoot);
+    }
+    const status = result.timedOut ? "timeout" : result.exitCode === 0 ? "success" : "failed";
+    return JSON.stringify({
+      status,
+      buildRoot: leanRoot,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      commands: result.commands,
+      output: result.output,
+    }, null, 2);
+  }
+
   /** Public entry for the lean_resync tool: root-finding + session + force. */
   async resyncFile(filePath: string): Promise<string> {
     const absPath = this.resolveTargetPath(filePath);
@@ -5912,6 +5968,18 @@ export class McpServer {
     return JSON.stringify(premises, null, 2);
   }
 
+  private async build(args: any): Promise<string> {
+    const clean = args?.clean === true;
+    const fetchCache = args?.fetchCache === true || args?.fetch_cache === true;
+    const timeoutMs = process.env.LEAN_BUILD_TIMEOUT_MS === undefined
+      ? 600_000
+      : Number(process.env.LEAN_BUILD_TIMEOUT_MS);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 3_600_000) {
+      throw new Error("lean_build: LEAN_BUILD_TIMEOUT_MS must be an integer from 1000 to 3600000");
+    }
+    return this.lakeManager.buildProject({ clean, fetchCache, timeoutMs });
+  }
+
   private async fileOutline(args: any): Promise<string> {
     const rawPath = args?.filePath ?? args?.path ?? args?.file;
     if (typeof rawPath !== "string" || rawPath.length === 0 || rawPath.length > 4096 || /[\0\r\n]/.test(rawPath)) {
@@ -6323,6 +6391,9 @@ export class McpServer {
 
       case "lean_file_outline":
         return await this.fileOutline(args);
+
+      case "lean_build":
+        return await this.build(args);
 
       case "lean_code_actions":
         return await this.codeActions(args);
