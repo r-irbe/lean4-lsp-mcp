@@ -1674,20 +1674,12 @@ export function buildTheoremPreflightStatic(
   const fidelityReport = auditLeanProofFidelity(content, {
     projectRoot: fs.existsSync(absFilePath) ? path.dirname(absFilePath) : projectRoot,
   });
-  const thmDiags = fidelityReport.diagnostics.filter(
-    (d) => !theoremName || d.theoremName === theoremName || d.theoremName.endsWith(`.${theoremName}`)
-  );
-
-  // Extract declaration slice for altproof
-  const lines = content.split(/\r?\n/);
-  let declSlice = content.slice(0, 800);
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].includes(theoremName)) {
-      declSlice = lines.slice(i, Math.min(lines.length, i + 25)).join("\n");
-      break;
-    }
-  }
-  const altProof = interp.analyzeAltProof(declSlice, declSlice);
+  const declaration = findPreflightTheorem(content, theoremName);
+  const thmDiags = "line" in declaration ? fidelityReport.diagnostics.filter(
+    (d) => d.line >= declaration.line && d.line <= declaration.endLine
+  ) : [];
+  const altProof = declaration.status === "available"
+    ? interp.analyzeAltProof(declaration.goal, declaration.proof) : null;
   const corpusDocs: Array<{ filePath: string; content: string }> = [
     { filePath: path.relative(projectRoot, absFilePath), content },
   ];
