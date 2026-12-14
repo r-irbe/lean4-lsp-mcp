@@ -78,6 +78,7 @@ export function findConfig(startDir) {
         if (fs.existsSync(p)) return p;
       }
     }
+    if (fs.existsSync(path.join(d, ".git"))) return null;
     const up = path.dirname(d);
     if (up === d) return null;
     d = up;
