@@ -4198,6 +4198,7 @@ export class FileWorkerManager {
       const r = this.projectRootResolution;
       lines.push(`projectRoot source: ${r.source}${r.marker ? ` (marker ${r.marker})` : ""}`);
     }
+    const invocation = planLeanInvocation(this.projectRoot, ["--stdin"], this.leanContext);
     lines.push(`mcp gitSha: ${gitSha}`);
     lines.push(`wasm artifact: ${wasmMeta.sizeBytes} bytes (sha256:${wasmMeta.sha256.slice(0, 16)})`);
     lines.push(`toolchain: ${toolchain}`);
@@ -4213,8 +4214,13 @@ export class FileWorkerManager {
     }
     lines.push(`attach mode: ${useDirect ? "direct (LEAN_SERVE_DIRECT=1)" : "broker (lean-serve-broker singleton)"}`);
     lines.push(`sessions: ${this.sessions.size}`);
-    for (const s of sessionSummaries) {
-      lines.push(`  session ${s.root}: ${s.openFiles} open file(s), server RSS ${s.rssKb} kB, idle ${s.idleSeconds}s, environment: ${s.environment}`);
+    let openFiles = 0;
+    let totalRssKb = 0;
+    for (const [root, session] of this.sessions) {
+      openFiles += session.openFiles.size;
+      const rss = this.getProcessRssKb(session.child.pid);
+      totalRssKb += rss;
+      lines.push(`  session ${root}: ${session.openFiles.size} open file(s), server RSS ${rss} kB, idle ${Math.round((Date.now() - session.lastActiveMs) / 1000)}s, environment: ${session.environmentFingerprint}`);
     }
     lines.push(`total open files: ${openFiles}`);
     lines.push(`total server RSS: ${totalRssKb} kB`);
@@ -4469,7 +4475,7 @@ export class FileWorkerManager {
         });
 
         if (this.sessions.get(leanRoot) !== session) throw new Error("environment_unavailable: Lean session was replaced during the goal request");
-        const goalText = plainGoalText(res) ?? "";
+        const goalText = res?.rendered || (Array.isArray(res?.goals) ? res.goals.join("\n\n") : "");
         if (filterOpts) {
           return filterGoalText(goalText, filterOpts);
         }
@@ -5880,6 +5886,17 @@ export class McpServer {
     return this.leanContext;
   }
 
+  /** Inspection cannot grant the executable-selection privilege of lean_exec. */
+  private resolveFfiContext(value: unknown): LeanContext | undefined {
+    if (value === undefined) return this.leanContext;
+    if (!this.leanContext) throw new Error("environment_unavailable: FFI executable context requires trusted host constructor admission before any probe");
+    const context = validateLeanContext(value);
+    if (JSON.stringify(context) !== JSON.stringify(this.leanContext)) {
+      throw new Error("environment_unavailable: FFI context does not match trusted host admission");
+    }
+    return this.leanContext;
+  }
+
   /** Root provenance travels with the file worker, which serves the status verb. */
   public setProjectRootResolution(resolution: ProjectRootResolution): void {
     this.lakeManager.setProjectRootResolution(resolution);
@@ -6536,14 +6553,9 @@ export class McpServer {
         return LeanSysrootBridge.inspectFFI(this.projectRoot, externName, action, cHeaderPath, context);
       }
       case "lean_run_code": {
-        // Preserve the diagnostic-string API for in-process callers; the MCP
-        // transport calls executeLeanCodeTool directly to retain failure status.
-        try {
-          return await this.executeLeanCodeTool(args);
-        } catch (error) {
-          if (error instanceof LeanExecutionFailure) return error.message;
-          throw error;
-        }
+        const code = args.code;
+        if (!code) throw new Error("Missing required argument: 'code'");
+        return this.runLeanStdin(code, args.context === undefined ? this.leanContext : validateLeanContext(args.context));
       }
 
       case "lean_axiom_closure": {
@@ -9350,24 +9362,25 @@ export class McpServer {
    * modules resolve; the failure text carries a [hint] when the error is an
    * environment error (`unknown module prefix`, `unknown package`).
    */
-  private async executeLeanCodeTool(args: any): Promise<string> {
-    if (typeof args.code !== "string" || !args.code) throw new Error("Missing required argument: 'code'");
-    let executionRoot = this.projectRoot;
-    if (args.projectRoot !== undefined) {
-      if (typeof args.projectRoot !== "string" || !args.projectRoot.trim()) {
-        throw new Error("Invalid projectRoot: expected a project directory");
-      }
-      const workspace = fs.realpathSync(this.projectRoot);
-      const candidate = fs.realpathSync(path.resolve(this.projectRoot, args.projectRoot));
-      const relative = path.relative(workspace, candidate);
-      if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative) || !fs.statSync(candidate).isDirectory()) {
-        throw new Error("Invalid projectRoot: directory must remain within the served workspace");
-      }
-      executionRoot = candidate;
+  private runLeanStdin(code: string, context: LeanContext | undefined = this.leanContext): string {
+    const invocation = planLeanInvocation(this.projectRoot, ["--stdin"], context);
+    const unavailable = leanContextUnavailable(invocation);
+    if (unavailable) return unavailable;
+    try {
+      const out = execFileSync(invocation.command, invocation.args, {
+        input: code,
+        cwd: invocation.cwd,
+        env: leanInvocationEnv(invocation),
+        maxBuffer: 1024 * 1024,
+        encoding: "utf-8",
+        stdio: ["pipe", "pipe", "pipe"],
+        timeout: 15000,
+      });
+      return out.trim() || "No output";
+    } catch (err: any) {
+      const combined = `${err.stdout || ""}${err.stderr || ""}` || String(err.message || err);
+      return `Error: ${err.message || String(err)}\nOutput: ${err.stdout || ""}\nError Output: ${err.stderr || ""}${explainLeanFailure(combined, invocation)}`;
     }
-    const context = args.context !== undefined ? validateLeanContext(args.context)
-      : fs.realpathSync(executionRoot) === fs.realpathSync(this.projectRoot) ? this.leanContext : undefined;
-    return this.runLeanStdin(args.code, context, args.timeoutMs, executionRoot);
   }
   
   private async runLeanStdin(
