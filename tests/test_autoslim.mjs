@@ -9,12 +9,13 @@
 // Scoped Unicode policy (INV-001; typographic-free by default).
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import cp, { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
 import {
   ALTPROOF_CUSTOM_TACTICS,
@@ -51,10 +52,18 @@ function safetyFixture() {
   return { root, file, source };
 }
 
-function fixtureAnalyzer(root, diagnostic, mutate = "") {
+const spawnFixture = spawnSync;
+function fixtureAnalyzer(t, root, diagnostic, mutate = "") {
   const bin = path.join(root, "analyzer.mjs");
-  fs.writeFileSync(bin, `#!${process.execPath}\nimport fs from "node:fs";\n${mutate}\nconsole.log(${JSON.stringify(JSON.stringify({ files: [{ diagnostics: [diagnostic] }] }))});\n`);
-  fs.chmodSync(bin, 0o755);
+  fs.writeFileSync(bin, `import fs from "node:fs";\n${mutate}\nconsole.log(${JSON.stringify(JSON.stringify({ files: [{ diagnostics: [diagnostic] }] }))});\n`);
+  t.mock.method(cp, "spawnSync", (command, args, options) => command === bin
+    ? spawnFixture(process.execPath, [bin, ...args], options)
+    : spawnFixture(command, args, options));
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
   return bin;
 }
 
@@ -162,11 +171,11 @@ test("autoslim preserves concurrent edits made during verification", async () =>
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("autoslim rejects source changed by the analyzer before using its ranges", async () => {
+test("autoslim rejects source changed by the analyzer before using its ranges", async (t) => {
   const { root, file, source } = safetyFixture();
   const changed = "-- shifted during discovery\n" + source;
   try {
-    const analyzerBin = fixtureAnalyzer(root, fixtureDiagnostic(source),
+    const analyzerBin = fixtureAnalyzer(t, root, fixtureDiagnostic(source),
       `fs.writeFileSync(process.argv[3], ${JSON.stringify(changed)});`);
     await assert.rejects(runKernelVerifiedAutoSlim(root, {
       filePath: file, apply: true, mode: "lsp", analyzerBin,
@@ -176,13 +185,13 @@ test("autoslim rejects source changed by the analyzer before using its ranges", 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("autoslim rejects a proof range that swallows a neighbouring theorem header", async () => {
+test("autoslim rejects a proof range that swallows a neighbouring theorem header", async (t) => {
   const { root, file, source } = safetyFixture();
   try {
     const diag = fixtureDiagnostic(source);
     diag.quickfix.range.end = { line: 7, character: source.split("\n")[7].length };
     const report = await runKernelVerifiedAutoSlim(root, {
-      filePath: file, apply: true, mode: "lsp", analyzerBin: fixtureAnalyzer(root, diag),
+      filePath: file, apply: true, mode: "lsp", analyzerBin: fixtureAnalyzer(t, root, diag),
       lspVerifier: async () => ({ ok: true, errorCount: 0, warningCount: 0 }),
     });
     assert.equal(report.verifiedCount, 0);
@@ -191,13 +200,13 @@ test("autoslim rejects a proof range that swallows a neighbouring theorem header
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("autoslim rejects sorry proposals even when a verifier reports success", async () => {
+test("autoslim rejects sorry proposals even when a verifier reports success", async (t) => {
   const { root, file, source } = safetyFixture();
   try {
     const diag = fixtureDiagnostic(source, "by sorry");
     diag.altproof_route = "test-no-fallback";
     const report = await runKernelVerifiedAutoSlim(root, {
-      filePath: file, apply: true, mode: "lsp", analyzerBin: fixtureAnalyzer(root, diag),
+      filePath: file, apply: true, mode: "lsp", analyzerBin: fixtureAnalyzer(t, root, diag),
       lspVerifier: async () => ({ ok: true, errorCount: 0, warningCount: 0 }),
     });
     assert.equal(report.verifiedCount, 0);
@@ -499,7 +508,7 @@ test("McpServer registers lean_autoslim + lean_metrics(action='autoslim') and CL
   }
 });
 
-test("noGrind and --config filter grind tactics, forward --config to analyzer, and recognize updated ALTPROOF_CUSTOM_TACTICS", async () => {
+test("noGrind and --config filter grind tactics, forward --config to analyzer, and recognize updated ALTPROOF_CUSTOM_TACTICS", async (t) => {
   const cliParsed = parseAutoSlimCliArgs(["Demo.lean", "--config", "/tmp/lean-project.toml", "--no-grind"]);
   assert.equal(cliParsed.configPath, "/tmp/lean-project.toml");
   assert.equal(cliParsed.noGrind, true);
@@ -568,6 +577,7 @@ test("noGrind and --config filter grind tactics, forward --config to analyzer, a
     fs.writeFileSync(customCfg, "[rules]\nno_grind = true\n", "utf-8");
     const argvLog = path.join(root, "argv.json");
     const analyzerBin = fixtureAnalyzer(
+      t,
       root,
       fixtureDiagnostic(source, "by grind"),
       `fs.writeFileSync(${JSON.stringify(argvLog)}, JSON.stringify(process.argv.slice(2)));`,

@@ -17,6 +17,7 @@ import {
   planLeanInvocation,
   resolveProjectRoot,
   isLakeRoot,
+  hasLakePackages,
   leanEnvironmentFingerprint,
   captureLeanCompilerIdentity,
   leanInvocationEnv,
@@ -47,6 +48,7 @@ import {
 } from "./navigation.ts";
 import { runKernelCensus } from "./kernel_census.ts";
 import { buildLeanFileOutline } from "./outline.ts";
+import { runLakeBuild } from "./build.ts";
 import {
   dedupeCodeActions,
   extractGoalText,
@@ -87,6 +89,7 @@ function leanContextUnavailable(invocation: LeanInvocation): string {
 }
 
 import { LeanAbstractInterpreter } from "./abstract_interpreter.ts";
+import { extractLeanProofWindow } from "./lean_source.ts";
 export * from "./abstract_interpreter.ts";
 import { auditLeanProofFidelity, type ProofFidelityDiagnostic } from "./proof_fidelity_audit.ts";
 export * from "./proof_fidelity_audit.ts";
@@ -119,6 +122,7 @@ export * from "./sota_engines.ts";
 import {
   formatAutoSlimMarkdown,
   formatAutoSlimBatchMarkdown,
+  resolveLeanAnalyzerBin,
   runKernelVerifiedAutoSlim,
   type AutoSlimOptions,
   type AutoSlimBatchReport,
@@ -379,6 +383,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       type: "object",
       properties: {
         code: { type: "string", description: "Lean 4 code to execute" },
+        projectRoot: { type: "string", description: "Optional nested project directory within the served workspace; does not rebind other tools" },
         context: LEAN_CONTEXT_SCHEMA,
         timeoutMs: { type: "integer", description: "Execution timeout in milliseconds (default: 15000)" },
       },
@@ -498,7 +503,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
         },
         pmuPayload: {
           type: "object",
-          description: "PMU calibration payload for action='pmu_calibrate' (op: twinlit_delta | min_of_n_interleaved | check_negative_control | pareto_workload_frontier | evaluate_pareto_workload | classify_promotion | calibrate | guarded_shortlist)",
+          description: "PMU calibration operation (including guarded_shortlist) or bench-report-v1/v2 for action='pmu_calibrate'. V2 requires a compatible Superopt reader and returns declared evidence with promotion disabled.",
         },
         tracePayload: {
           oneOf: [{ type: "object" }, { type: "array" }],
@@ -565,6 +570,18 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["filePath"],
     },
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: "lean_build",
+    description: "Run a guarded `lake build` in the project root, optionally running `lake clean` and/or `lake exe cache get` first. Returns structured status, exit code, duration, command sequence, and bounded output. Refuses to start while another Lake build is active; successful builds restart the project's LSP worker.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clean: { type: "boolean", description: "Run `lake clean` before building (slow; default: false)" },
+        fetchCache: { type: "boolean", description: "Run `lake exe cache get` before building (network; default: false)" },
+      },
+    },
+    annotations: { readOnlyHint: false, openWorldHint: true },
   },
   {
     name: "lean_code_actions",
@@ -1584,6 +1601,7 @@ export class Lean4IleanIndex {
   /** constant id "Module.name" -> declarations that reference it. */
   private refToDecls: Map<string, Set<string>> = new Map();
   private lastScanTime: number = 0;
+  private scannedDirectoryMtimes = new Map<string, number>();
 
   private context?: LeanContext;
   private scannedFiles = 0;
@@ -1645,6 +1663,7 @@ export class Lean4IleanIndex {
     this.generation++;
     this.cache.clear();
     this.parsedFileCache.clear();
+    this.scannedDirectoryMtimes.clear();
     this.visitedParseKeys.clear();
     this.discoveredLakeRoots = [];
     this.cacheHits = 0;
@@ -1734,6 +1753,7 @@ export class Lean4IleanIndex {
   public refresh(): void {
     this.generation++;
     this.cache.clear();
+    this.scannedDirectoryMtimes.clear();
     this.visitedParseKeys.clear();
     this.cacheHits = 0;
     this.cacheMisses = 0;
@@ -1775,7 +1795,7 @@ export class Lean4IleanIndex {
         if (
           fs.existsSync(path.join(scanCurr, "CLAUDE.md")) ||
           fs.existsSync(path.join(scanCurr, "AGENTS.md")) ||
-          (fs.existsSync(path.join(scanCurr, "packages")) && !fs.existsSync(path.join(scanCurr, "..", "packages")))
+          (hasLakePackages(scanCurr) && !hasLakePackages(path.dirname(scanCurr)))
         ) {
           wsRoot = scanCurr;
           break;
@@ -1891,8 +1911,16 @@ export class Lean4IleanIndex {
 
   public hasNewerBuilds(): boolean {
     if (this.hasModifiedCachedFiles()) return true;
+    for (const [dir, mtimeMs] of this.scannedDirectoryMtimes) {
+      try {
+        if (fs.statSync(dir).mtimeMs !== mtimeMs) return true;
+      } catch {
+        return true;
+      }
+    }
     if (this.context) {
       return this.admittedIleanRoots().some((r) => {
+        if (this.scannedDirectoryMtimes.has(r)) return false;
         try { return fs.existsSync(r) && fs.statSync(r).mtimeMs > this.lastScanTime; } catch { return false; }
       });
     }
@@ -1926,6 +1954,7 @@ export class Lean4IleanIndex {
       }
     }
     for (const r of checkRoots) {
+      if (this.scannedDirectoryMtimes.has(r)) continue;
       if (fs.existsSync(r)) {
         try {
           const stat = fs.statSync(r);
@@ -1940,7 +1969,9 @@ export class Lean4IleanIndex {
 
   private scanDir(dir: string): void {
     try {
+      const { mtimeMs } = fs.statSync(dir);
       const entries = fs.readdirSync(dir, { withFileTypes: true });
+      this.scannedDirectoryMtimes.set(dir, mtimeMs);
       for (const entry of entries) {
         const fullPath = path.join(dir, entry.name);
         if (entry.isDirectory()) {
@@ -2762,11 +2793,18 @@ export class LakeBuildGuard {
     return path.join(leanRoot, ".lake", "build", ".lake.lock");
   }
 
-  public static checkLock(leanRoot: string): BuildLockStatus {
-    return this.inspectBuildActivity(leanRoot);
+  public static getGlobalWorkspaceLockPaths(): string[] {
+    const tempLock = path.join(os.tmpdir(), "lean_global_workspace.lock");
+    return process.platform === "linux"
+      ? ["/dev/shm/lean_global_workspace.lock", tempLock]
+      : [tempLock];
   }
 
-  public static inspectBuildActivity(leanRoot: string): BuildLockStatus {
+  public static checkLock(leanRoot: string, globalLockPaths = this.getGlobalWorkspaceLockPaths()): BuildLockStatus {
+    return this.inspectBuildActivity(leanRoot, globalLockPaths);
+  }
+
+  public static inspectBuildActivity(leanRoot: string, globalLockPaths = this.getGlobalWorkspaceLockPaths()): BuildLockStatus {
     const lockPath = this.getLockFilePath(leanRoot);
 
     if (fs.existsSync(lockPath)) {
@@ -2798,37 +2836,8 @@ export class LakeBuildGuard {
       }
     }
 
-    // Check global workspace build lock across all parallel packages
-    const globalLockPaths = [
-      "/dev/shm/lean_global_workspace.lock",
-      path.join(os.tmpdir(), "lean_global_workspace.lock"),
-    ];
-    for (const gLock of globalLockPaths) {
-      if (fs.existsSync(gLock)) {
-        try {
-          const raw = fs.readFileSync(gLock, "utf-8");
-          const meta = JSON.parse(raw);
-          const pid = Number(meta.pid);
-          if (pid && this.isPidAlive(pid)) {
-            return {
-              isLocked: true,
-              pid,
-              lane: meta.packageName || meta.lane || "multi-package-build",
-              source: "global_workspace_lock",
-              detail: `Active workspace build in package '${meta.packageName || "unknown"}' by PID ${pid}`,
-            };
-          } else {
-            try {
-              fs.unlinkSync(gLock);
-            } catch {
-              // Ignore unlink race
-            }
-          }
-        } catch {
-          // Ignore parse errors on transient lockfiles
-        }
-      }
-    }
+    const globalActivity = this.inspectGlobalBuildActivity(globalLockPaths);
+    if (globalActivity) return globalActivity;
 
     try {
       const pgrepOut = execSync("pgrep -f 'lake (build|compile|env)'", {
@@ -2853,6 +2862,40 @@ export class LakeBuildGuard {
     }
 
     return { isLocked: false, source: "none" };
+  }
+
+  public static inspectGlobalBuildActivity(globalLockPaths = this.getGlobalWorkspaceLockPaths()): BuildLockStatus | undefined {
+    for (const gLock of globalLockPaths) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(gLock, "utf-8"));
+        const pid = Number(meta?.pid);
+        if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) {
+          throw new Error("Missing or invalid lock owner");
+        }
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          // Inspection must not unlink a file a new owner may have replaced.
+          if ((error as NodeJS.ErrnoException).code === "ESRCH") continue;
+        }
+        return {
+          isLocked: true,
+          pid,
+          lane: meta.packageName || meta.lane || "multi-package-build",
+          source: "global_workspace_lock",
+          detail: `Workspace build in package '${meta.packageName || "unknown"}' reports PID ${pid}`,
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        return {
+          isLocked: true,
+          source: "global_workspace_lock",
+          detail: `Cannot verify workspace build lock at ${gLock}`,
+        };
+      }
+    }
+
+    return undefined;
   }
 
   /**
@@ -2928,7 +2971,7 @@ export class MultiPackageWorkspaceCoordinator {
       if (
         fs.existsSync(path.join(scanCurr, "CLAUDE.md")) ||
         fs.existsSync(path.join(scanCurr, "AGENTS.md")) ||
-        (fs.existsSync(path.join(scanCurr, "packages")) && !fs.existsSync(path.join(scanCurr, "..", "packages")))
+        (hasLakePackages(scanCurr) && !hasLakePackages(path.dirname(scanCurr)))
       ) {
         wsRoot = scanCurr;
         break;
@@ -3618,19 +3661,16 @@ export class FileWorkerManager {
     const lakeLocked =
       fs.existsSync(path.join(leanRoot, ".lake", "build", ".lake.lock")) ||
       fs.existsSync(path.join(leanRoot, "lake.lock")) ||
-      fs.existsSync("/dev/shm/lean_global_workspace.lock");
-    const analyzerBinCandidates = [
-      process.env.LEAN_ANALYZER_BIN || "",
-      path.resolve(__dirname, "../bin/lean-analyzer"),
-      path.join(os.homedir(), ".local", "bin", "lean-analyzer"),
-      path.resolve(__dirname, "../../lean-analyzer/target/release/lean-analyzer"),
-    ].filter(Boolean).map((p) => path.resolve(p));
-    const analyzerBin = analyzerBinCandidates.find((p) => fs.existsSync(p)) || null;
+      LakeBuildGuard.inspectGlobalBuildActivity() !== undefined;
+    const analyzerBin = resolveLeanAnalyzerBin();
     const useAnalyzerLsp =
       process.env.LEAN_ANALYZER_LSP === "1" || (lakeLocked && analyzerBin !== null);
 
     if (lakeLocked && !analyzerBin) {
       throw new Error("environment_unavailable: Lake workspace is locked and no lock-safe analyzer is available");
+    }
+    if (useAnalyzerLsp && !analyzerBin) {
+      throw new Error("environment_unavailable: LEAN_ANALYZER_LSP requires a native lean-analyzer binary");
     }
     if (!this.leanContext && !useAnalyzerLsp && !isLakeRoot(leanRoot)) {
       throw new Error("environment_unavailable: standalone Lean LSP requires a trusted exact compiler and explicitly admitted module roots; supply LeanContext or use a Lake project");
@@ -3967,6 +4007,49 @@ export class FileWorkerManager {
     });
     session.lastActiveMs = now;
     return `resync: resent ${absPath} as version ${fileInfo.version} (${stat.size} bytes, hash ${fileInfo.hash})`;
+  }
+
+  /**
+   * `lean_build`: run clean/cache/build steps under the workspace build guard.
+   * A successful build drops the project's LSP worker so the next request
+   * sees the refreshed .olean/.ilean artifacts.
+   */
+  public async buildProject(
+    options: { clean?: boolean; fetchCache?: boolean; timeoutMs?: number },
+    deps?: {
+      guard?: () => BuildLockStatus;
+      run?: typeof runLakeBuild;
+    },
+  ): Promise<string> {
+    const leanRoot = this.projectRoot;
+    const guard = (deps?.guard ?? (() => LakeBuildGuard.inspectBuildActivity(leanRoot)))();
+    if (guard.isLocked) {
+      return JSON.stringify({
+        status: "busy",
+        buildRoot: leanRoot,
+        reason: guard.detail || guard.source,
+        ...(guard.pid ? { pid: guard.pid } : {}),
+      }, null, 2);
+    }
+    const run = deps?.run ?? runLakeBuild;
+    const result = await run({
+      cwd: leanRoot,
+      clean: options.clean === true,
+      fetchCache: options.fetchCache === true,
+      timeoutMs: options.timeoutMs,
+    });
+    if (result.exitCode === 0 && !result.timedOut) {
+      this.disposeSession(leanRoot);
+    }
+    const status = result.timedOut ? "timeout" : result.exitCode === 0 ? "success" : "failed";
+    return JSON.stringify({
+      status,
+      buildRoot: leanRoot,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      commands: result.commands,
+      output: result.output,
+    }, null, 2);
   }
 
   /** Public entry for the lean_resync tool: root-finding + session + force. */
@@ -5752,6 +5835,8 @@ function firstErrorExcerpt(out: string): string {
     .slice(0, 600);
 }
 
+class LeanExecutionFailure extends Error {}
+
 export class McpServer {
   private readonly kernelCensusAbort = new AbortController();
   private projectRoot: string;
@@ -5885,6 +5970,18 @@ export class McpServer {
     const baseUrl = process.env.LEAN_HAMMER_URL || "http://leanpremise.net";
     const premises = await requestHammerPremises(goal, { baseUrl, numResults, timeoutMs });
     return JSON.stringify(premises, null, 2);
+  }
+
+  private async build(args: any): Promise<string> {
+    const clean = args?.clean === true;
+    const fetchCache = args?.fetchCache === true || args?.fetch_cache === true;
+    const timeoutMs = process.env.LEAN_BUILD_TIMEOUT_MS === undefined
+      ? 600_000
+      : Number(process.env.LEAN_BUILD_TIMEOUT_MS);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 3_600_000) {
+      throw new Error("lean_build: LEAN_BUILD_TIMEOUT_MS must be an integer from 1000 to 3600000");
+    }
+    return this.lakeManager.buildProject({ clean, fetchCache, timeoutMs });
   }
 
   private async fileOutline(args: any): Promise<string> {
@@ -6133,7 +6230,9 @@ export class McpServer {
           // unanswered.
           let contentText: string;
           try {
-            contentText = await this.executeTool(toolName, toolArgs);
+            contentText = toolName === "lean_exec" || toolName === "lean_run_code"
+              ? await this.executeLeanCodeTool(toolArgs)
+              : await this.executeTool(toolName, toolArgs);
           } catch (err) {
             return {
               jsonrpc: "2.0",
@@ -6299,6 +6398,9 @@ export class McpServer {
       case "lean_file_outline":
         return await this.fileOutline(args);
 
+      case "lean_build":
+        return await this.build(args);
+
       case "lean_code_actions":
         return await this.codeActions(args);
 
@@ -6434,13 +6536,14 @@ export class McpServer {
         return LeanSysrootBridge.inspectFFI(this.projectRoot, externName, action, cHeaderPath, context);
       }
       case "lean_run_code": {
-        const code = args.code;
-        if (!code) throw new Error("Missing required argument: 'code'");
-        return await this.runLeanStdin(
-          code,
-          args.context === undefined ? this.leanContext : validateLeanContext(args.context),
-          args.timeoutMs
-        );
+        // Preserve the diagnostic-string API for in-process callers; the MCP
+        // transport calls executeLeanCodeTool directly to retain failure status.
+        try {
+          return await this.executeLeanCodeTool(args);
+        } catch (error) {
+          if (error instanceof LeanExecutionFailure) return error.message;
+          throw error;
+        }
       }
 
       case "lean_axiom_closure": {
@@ -6461,9 +6564,13 @@ export class McpServer {
           throw new Error("Invalid argument: 'module' (expected a Lean module name without whitespace/semicolons)");
         }
         const code = (module ? `import ${module}\n\n` : "") + `#print axioms ${symbol}\n`;
-        const out = await this.runLeanStdin(code, this.leanContext, args.timeoutMs, 300000);
-        if (out.startsWith("Error:")) return out;
-        return out.trim() || `${symbol}: no axiom output (is the symbol in scope? pass the declaring module via 'module')`;
+        try {
+          const out = await this.runLeanStdin(code, this.leanContext);
+          return out.trim() || `${symbol}: no axiom output (is the symbol in scope? pass the declaring module via 'module')`;
+        } catch (error) {
+          if (error instanceof LeanExecutionFailure) return error.message;
+          throw error;
+        }
       }
 
       case "lean_superopt_replay": {
@@ -9018,10 +9125,7 @@ export class McpServer {
       if (fs.existsSync(absPath)) {
         if (!proofText && line > 0) {
           try {
-            const srcLines = fs.readFileSync(absPath, "utf-8").split(/\r?\n/);
-            const startIdx = Math.max(0, line - 1);
-            const endIdx = Math.min(srcLines.length, startIdx + 25);
-            proofText = srcLines.slice(startIdx, endIdx).join("\n");
+            proofText = extractLeanProofWindow(fs.readFileSync(absPath, "utf-8"), line);
           } catch {
             // ignore read error
           }
@@ -9246,15 +9350,37 @@ export class McpServer {
    * modules resolve; the failure text carries a [hint] when the error is an
    * environment error (`unknown module prefix`, `unknown package`).
    */
+  private async executeLeanCodeTool(args: any): Promise<string> {
+    if (typeof args.code !== "string" || !args.code) throw new Error("Missing required argument: 'code'");
+    let executionRoot = this.projectRoot;
+    if (args.projectRoot !== undefined) {
+      if (typeof args.projectRoot !== "string" || !args.projectRoot.trim()) {
+        throw new Error("Invalid projectRoot: expected a project directory");
+      }
+      const workspace = fs.realpathSync(this.projectRoot);
+      const candidate = fs.realpathSync(path.resolve(this.projectRoot, args.projectRoot));
+      const relative = path.relative(workspace, candidate);
+      if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative) || !fs.statSync(candidate).isDirectory()) {
+        throw new Error("Invalid projectRoot: directory must remain within the served workspace");
+      }
+      executionRoot = candidate;
+    }
+    const context = args.context !== undefined ? validateLeanContext(args.context)
+      : fs.realpathSync(executionRoot) === fs.realpathSync(this.projectRoot) ? this.leanContext : undefined;
+    return this.runLeanStdin(args.code, context, args.timeoutMs, executionRoot);
+  }
+  
   private async runLeanStdin(
     code: string,
     context: LeanContext | undefined = this.leanContext,
     timeoutMsArg?: unknown,
-    maxTimeoutMs: number = 120000
+    maxTimeoutMs: number = 120000,
+    executionRoot: string = this.projectRoot
   ): Promise<string> {
-    const invocation = planLeanInvocation(this.projectRoot, ["--stdin"], context);
+    const invocation = planLeanInvocation(executionRoot, ["--stdin"], context);
     const unavailable = leanContextUnavailable(invocation);
-    if (unavailable) return Promise.resolve(unavailable);
+    if (unavailable) throw new LeanExecutionFailure(unavailable);
+    const fail = (text: string): Promise<string> => Promise.reject(new LeanExecutionFailure(text));
     const rawDefaultTimeout = Number(process.env.LEAN_RUN_CODE_TIMEOUT_MS);
     const defaultTimeoutMs =
       Number.isInteger(rawDefaultTimeout) && rawDefaultTimeout >= 1000 ? rawDefaultTimeout : 30000;
@@ -9272,7 +9398,7 @@ export class McpServer {
           stdio: ["pipe", "pipe", "pipe"],
           timeout: timeoutMs,
         });
-        return Promise.resolve(out.trim() || "No output");
+        return out.trim() || "No output";
       } catch (err: any) {
         const isTimedOut =
           err?.code === "ETIMEDOUT" ||
@@ -9281,7 +9407,7 @@ export class McpServer {
           /ETIMEDOUT|timed out/i.test(String(err?.message || ""));
         const combined = `${err.stdout || ""}${err.stderr || ""}` || String(err.message || err);
         if (isTimedOut) {
-          return Promise.resolve(
+          return fail(
             `Error: timeout_expired after ${timeoutMs}ms (${err.message || "Lean stdin execution timed out"})\n` +
               `Output: ${err.stdout || ""}\n` +
               `Error Output: ${err.stderr || ""}\n` +
@@ -9290,13 +9416,14 @@ export class McpServer {
               `${explainLeanFailure(combined, invocation)}`
           );
         }
-        return Promise.resolve(
+        return fail(
           `Error: ${err.message || String(err)}\nOutput: ${err.stdout || ""}\nError Output: ${err.stderr || ""}${explainLeanFailure(combined, invocation)}`
         );
       }
     }
 
-    return await new Promise<string>((resolve) => {
+    return new Promise<string>((resolve, reject) => {
+      const failAsync = (text: string) => reject(new LeanExecutionFailure(text));
       let stdout = "";
       let stderr = "";
       let outputBytes = 0;
@@ -9308,12 +9435,13 @@ export class McpServer {
       const maxBuffer = 1024 * 1024;
       let child: ChildProcess;
 
-      const finish = (result: string) => {
+      const finish = (result: string | LeanExecutionFailure) => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
         if (killTimer) clearTimeout(killTimer);
-        resolve(result);
+        if (typeof result === "string") resolve(result);
+        else reject(result);
       };
       const signalProcessGroup = (signal: NodeJS.Signals) => {
         try {
@@ -9345,7 +9473,7 @@ export class McpServer {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        finish(`Error: ${message}${explainLeanFailure(message, invocation)}`);
+        finish(new LeanExecutionFailure(`Error: ${message}${explainLeanFailure(message, invocation)}`));
         return;
       }
 
@@ -9358,23 +9486,23 @@ export class McpServer {
       child.stderr?.on("data", (chunk: Buffer) => onOutput("stderr", chunk));
       child.on("error", (err) => {
         const message = err.message;
-        finish(`Error: ${message}${explainLeanFailure(message, invocation)}`);
+        finish(new LeanExecutionFailure(`Error: ${message}${explainLeanFailure(message, invocation)}`));
       });
       child.on("close", (exitCode, signal) => {
         const combined = `${stdout}${stderr}`;
         if (timedOut) {
-          finish(
+          finish(new LeanExecutionFailure(
             `Error: timeout_expired after ${timeoutMs}ms (${invocation.command} ${invocation.args.join(" ")} timed out)\n` +
             `Output: ${stdout}\nError Output: ${stderr}\n` +
             `[hint] Increase timeoutMs (up to 120000ms) or LEAN_RUN_CODE_TIMEOUT_MS, or bound elaboration with ` +
             `\`set_option maxHeartbeats 400000\` / \`set_option maxRecDepth 4096\`.` +
             `${explainLeanFailure(combined, invocation)}`
-          );
+          ));
         } else if (outputLimitExceeded) {
-          finish(`Error: Lean stdin output exceeded ${maxBuffer} bytes\nOutput: ${stdout}\nError Output: ${stderr}`);
+          finish(new LeanExecutionFailure(`Error: Lean stdin output exceeded ${maxBuffer} bytes\nOutput: ${stdout}\nError Output: ${stderr}`));
         } else if (exitCode !== 0) {
           const status = signal ? `signal ${signal}` : `exit code ${exitCode}`;
-          finish(`Error: Lean stdin failed with ${status}\nOutput: ${stdout}\nError Output: ${stderr}${explainLeanFailure(combined, invocation)}`);
+          finish(new LeanExecutionFailure(`Error: Lean stdin failed with ${status}\nOutput: ${stdout}\nError Output: ${stderr}${explainLeanFailure(combined, invocation)}`));
         } else {
           finish(stdout.trim() || "No output");
         }

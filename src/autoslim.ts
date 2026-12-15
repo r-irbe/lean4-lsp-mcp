@@ -288,18 +288,25 @@ export const ROUTE_TACTIC_CASCADES: Record<string, readonly string[]> = {
 
 /** Resolve the bundled or workspace `lean-analyzer` binary path. */
 export function resolveLeanAnalyzerBin(explicitBin?: string): string | null {
+  const name = process.platform === "win32" ? "lean-analyzer.exe" : "lean-analyzer";
+  const bundled = process.platform === "linux" && process.arch === "x64"
+    ? path.resolve(__dirname, "../bin", name)
+    : "";
+  const cargoHome = process.env.CARGO_HOME || path.join(os.homedir(), ".cargo");
   const candidates = [
     explicitBin || "",
     process.env.LEAN_ANALYZER_BIN || "",
-    path.resolve(__dirname, "../bin/lean-analyzer"),
-    path.resolve(__dirname, "../../../crates/lean-analyzer/target/release/lean-analyzer"),
-    path.resolve(__dirname, "../../../target/release/lean-analyzer"),
-    path.join(os.homedir(), ".local", "bin", "lean-analyzer"),
+    bundled,
+    path.join(cargoHome, "bin", name),
+    path.resolve(__dirname, "../../lean-analyzer/target/release", name),
+    path.resolve(__dirname, "../../../crates/lean-analyzer/target/release", name),
+    path.resolve(__dirname, "../../../target/release", name),
+    path.join(os.homedir(), ".local", "bin", name),
   ].filter(Boolean);
   for (const cand of candidates) {
     try {
       if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
-        return cand;
+        return path.resolve(cand);
       }
     } catch {
       // ignore unreadable candidate
@@ -563,7 +570,7 @@ export function discoverAutoSlimCandidates(
   const bin = resolveLeanAnalyzerBin(options.analyzerBin);
   if (!bin) {
     throw new Error(
-      "lean-analyzer binary not found; build crates/lean-analyzer or set LEAN_ANALYZER_BIN"
+      "Native lean-analyzer binary not found; install lean-analyzer or set LEAN_ANALYZER_BIN"
     );
   }
   const lintArgs = ["lint", absPath, "--format=json"];
@@ -575,6 +582,9 @@ export function discoverAutoSlimCandidates(
     maxBuffer: 16 * 1024 * 1024,
     timeout: 30000,
   });
+  if (proc.error) {
+    throw new Error(`Could not run lean-analyzer at ${bin}: ${proc.error.message}`, { cause: proc.error });
+  }
   if (proc.status !== 0) {
     throw new Error(
       `lean-analyzer lint failed (exit ${proc.status}): ${(proc.stderr || proc.stdout || "").trim()}`
