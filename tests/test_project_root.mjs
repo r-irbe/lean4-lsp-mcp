@@ -2,7 +2,7 @@
 // Unit tests for src/project_root.ts and the root-scoped LakeBuildGuard check.
 // Scoped Unicode policy (INV-001; typographic-free by default).
 //
-// Regression origin: serving a `lakefile.toml`-only project (every sair contest
+// Regression origin: serving a `lakefile.toml`-only project (every kernel contest
 // lane) fell through the old `lakefile.lean`-only detector and was redirected to
 // a hardcoded host path, so project modules vanished from LEAN_PATH and every
 // `lean --stdin` verb answered `unknown module prefix 'Spec'`.
@@ -66,13 +66,22 @@ function mkProject(name, markers) {
   assert.strictEqual(r5.root, leanOnly);
   assert.strictEqual(r5.source, "cwd");
 
-  // 1.6 No marker anywhere: the cwd is returned, NOT some other project.
-  const bare = path.join(tmpBase, "bare");
+  // 1.6 An unrelated packages tree does not claim a Lean project.
+  const ambient = path.join(tmpBase, "ambient");
+  fs.mkdirSync(path.join(ambient, "packages", "desktop-app"), { recursive: true });
+  const bare = path.join(ambient, "bare");
   fs.mkdirSync(bare, { recursive: true });
-  const r6 = resolveProjectRoot(bare, {});
+  const r6 = resolveProjectRoot(bare, {}, tmpBase);
   assert.strictEqual(r6.root, bare, "unmarked dir stays itself (no redirection to a foreign project)");
   assert.strictEqual(r6.source, "none");
   assert.strictEqual(r6.marker, "");
+
+  const workspace = path.join(tmpBase, "workspace");
+  const member = path.join(workspace, "packages", "project");
+  fs.mkdirSync(member, { recursive: true });
+  fs.writeFileSync(path.join(member, "lakefile.toml"), "");
+  assert.ok(isLakeRoot(workspace), "packages with a Lake project identify the workspace");
+  assert.strictEqual(resolveProjectRoot(workspace, {}).marker, "packages");
 
   // 1.7 Toolchain-only ancestor is a last resort, not a first pick.
   const wrapper = path.join(tmpBase, "wrapper");

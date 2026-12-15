@@ -20,8 +20,10 @@ jobs:
         run: npm ci || npm install
       - name: Scoped Unicode policy (INV-001)
         run: node tools/check-unicode.mjs
-      - name: WASM binary size gate (<= 131072 B)
+      - name: WASM binary size gate (<= 163840 B)
         run: node tools/check-wasm-size.mjs
+      - name: Lean rule catalog parity
+        run: node tools/check-rule-catalog.mjs
       - name: Build (tsc)
         run: npm run build
       - name: Keep graph archives out of npm

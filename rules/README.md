@@ -1,18 +1,32 @@
 # Declarative Lean 4 AST-Grep & Lint Rules
 
-This directory holds 16 universal core declarative lint rules (`--profile=core` / `--profile=default`) plus 7 profile-scoped opt-in domain rules (`--profile=sair|fluid-pde|p2m|all`, 23 rules total). Use `lean-rules` (bundled with `lean4-lsp-mcp`) to scan `.lean` source files or directories against this rule catalog:
+This directory holds 16 universal core declarative lint rules (`--profile=core` / `--profile=default`) plus 8 profile-scoped opt-in domain rules (`--profile=kernel|fluid-pde|p2m|all`, 24 rules total). Use `lean-rules` (bundled with `lean4-lsp-mcp`) to scan `.lean` source files or directories against this rule catalog:
 
 ```bash
-lean-rules [files-or-dirs...] [--profile=core|default|sair|fluid-pde|p2m|all] [--min-severity=warning|error|info|hint] [--json]
+lean-rules [files-or-dirs...] [--profile=core|default|kernel|fluid-pde|p2m|all] [--min-severity=warning|error|info|hint] [--json]
 ```
 
 ## Two-Tier Profile & Path Scoping (`profiles` & `paths`)
 
 - **Core / Default (`--profile=core` or `--profile=default`, 16 rules)**: Universal Lean 4 soundness, trust-base, and tactic-hygiene rules without `profiles:` tags.
-- **SAIR (`--profile=sair`, 17 rules)**: Core rules + `rule-lean-sair-submission-gate`.
+- **Kernel (`--profile=kernel`, 18 rules)**: Core rules + `rule-lean-kernel-submission-gate`, `rule-lean-naming-hygiene`.
 - **P2M (`--profile=p2m`, 17 rules)**: Core rules + `rule-lean-p2m-card-conformance` (scoped via `paths: ["**/Theorems/**", "**/Interface/**"]`).
 - **Fluid-PDE (`--profile=fluid-pde`, 21 rules)**: Core rules + the 5 continuum PDE envelope guards (`rule-lean-no-unbounded-{gevrey-norm,logarithmic-gradient,piola-drift,reynolds-stress,swirl-amplification}`).
-- **All (`--profile=all`, 23 rules)**: Evaluates all universal and profile-scoped rules (honoring per-rule `paths:` globs when present).
+- **All (`--profile=all`, 24 rules)**: Evaluates all universal and profile-scoped rules (honoring per-rule `paths:` globs when present).
+
+## Rule catalog (`rule-catalog.v1.json`)
+
+`rule-catalog.v1.json` is the machine-readable index of this directory: one entry per rule
+YAML with `rule_id`, `file`, `family` (`reliability|maintainability|performance|security`),
+`canonical_concept`, `severity_default`, `confidence` and `status`. Consumers that cannot
+parse YAML (for example stdlib-only Python gates in `proof-skills`) resolve rule ids against
+it.
+
+`node tools/check-rule-catalog.mjs` (CI and `npm test`) fails when the two drift: a YAML
+without an entry, an entry without a YAML, a severity or file mismatch, duplicate ids or
+concepts, or a YAML that `lean-rules` would silently skip (`language` not exactly `Lean`,
+missing `id` or `rule`). Adding a rule therefore means adding its catalog entry in the same
+change.
 
 ## Code vs prose (`scope`)
 
@@ -88,7 +102,8 @@ wording, set `scope: any`; otherwise leave it out.
     - Flags unscoped module-root `open Classical` or `attribute [instance] Classical.propDecidable` outside `section ... end` or `open scoped Classical in`.
 
 19. `rule-lean-proof-length`:
-    - Flags monolithic `by` proof scripts exceeding 500 lines to encourage intermediate lemma decomposition.
+    - Flags ordinary `theorem` and `lemma` tactic bodies exceeding 500 nonblank code lines.
+    - The `theorem-proof` scope matches each masked tactic body separately and reports its declaration line. Source indentation bounds the scan. Lean elaboration governs unusual syntax.
 
 20. `rule-lean-public-docstring-mandate` (`severity: info`, `scope: any`):
     - Opt-in (`--min-severity info`) check that non-`private` `def`/`theorem`/`lemma` declarations carry a preceding `/-- ... -/` docstring.
@@ -99,7 +114,10 @@ wording, set `scope: any`; otherwise leave it out.
 22. `rule-lean-undergeneral-universe`:
     - Flags polymorphic declarations (`.{u, ...}`) that bind parameters to bare `Type` (`Type 0`) instead of `Type u`.
 
-## Profile-Scoped Rules (`--profile=sair`)
+## Profile-Scoped Rules (`--profile=kernel`)
 
-23. `rule-lean-sair-submission-gate` (`profiles: [sair]`, `severity: error`):
-    - Enforces SAIR contest submission gates beyond universal `sorry`/`axiom`/`native_decide` checks by flagging `bv_decide` (`Lean.ofReduceBool`), `partial` or `unsafe` declarations, `@[implemented_by ...]`, and `@[extern ...]`.
+23. `rule-lean-kernel-submission-gate` (`profiles: [kernel]`, `severity: error`):
+    - Enforces kernel submission gates beyond universal `sorry`/`axiom`/`native_decide` checks by flagging `bv_decide` (`Lean.ofReduceBool`), `partial` or `unsafe` declarations, `@[implemented_by ...]`, and `@[extern ...]`.
+
+24. `rule-lean-naming-hygiene` (`profiles: [kernel]`, `severity: warning`, `scope: any`):
+    - Flags invisible zero-width or bidirectional Unicode format characters, non-leading `U+FEFF` BOM characters (offset >= 1), mixed Cyrillic/Greek confusable homoglyphs in identifiers, and local workstation paths (`/home/<user>`, `/Users/<user>`, `C:\Users\<user>`).

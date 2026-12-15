@@ -12,6 +12,7 @@ export const NAV_OPERATIONS = [
   "typeDefinition",
   "declaration",
   "implementation",
+  "completion",
   "references",
   "documentSymbol",
   "workspaceSymbol",
@@ -71,7 +72,7 @@ export interface NavArgs {
 
 const POSITION_OPS: ReadonlySet<NavOperation> = new Set([
   "hover", "definition", "typeDefinition", "declaration", "implementation",
-  "references", "prepareCallHierarchy", "codeAction",
+  "completion", "references", "prepareCallHierarchy", "codeAction",
 ]);
 
 /** Step 1 of the gate: closed-enum + argument validation. Plain Errors, no side effects. */
@@ -144,6 +145,7 @@ export function buildNavRequest(args: NavArgs, uri?: string): NavLspRequest {
     case "typeDefinition": return { method: "textDocument/typeDefinition", params: { ...doc, position } };
     case "declaration": return { method: "textDocument/declaration", params: { ...doc, position } };
     case "implementation": return { method: "textDocument/implementation", params: { ...doc, position } };
+    case "completion": return { method: "textDocument/completion", params: { ...doc, position } };
     case "references":
       return { method: "textDocument/references", params: { ...doc, position, context: { includeDeclaration: args.includeDeclaration !== false } } };
     case "documentSymbol": return { method: "textDocument/documentSymbol", params: { ...doc } };
@@ -164,6 +166,29 @@ export function buildNavRequest(args: NavArgs, uri?: string): NavLspRequest {
 export function sanitizeAdvertisedActions(result: unknown): unknown {
   if (!Array.isArray(result)) return result;
   return result.map((a: any) => ({ title: a?.title, kind: a?.kind, isPreferred: a?.isPreferred }));
+}
+
+/** Completion lists may arrive as CompletionItem[] or CompletionList. */
+export function completionIsEmpty(result: unknown): boolean {
+  if (result === null || result === undefined) return true;
+  if (Array.isArray(result)) return result.length === 0;
+  if (typeof result === "object" && Array.isArray((result as { items?: unknown }).items)) {
+    return (result as { items: unknown[] }).items.length === 0;
+  }
+  return false;
+}
+
+/** Bound both completion wire shapes without discarding CompletionList metadata. */
+export function boundCompletionResult(result: unknown): unknown {
+  if (!Array.isArray(result) && result && typeof result === "object" && Array.isArray((result as { items?: unknown }).items)) {
+    const list = result as { items: unknown[]; [k: string]: unknown };
+    const truncated = list.items.length > NAV_MAX_ITEMS;
+    const bounded = truncated
+      ? { ...list, items: list.items.slice(0, NAV_MAX_ITEMS), truncated: true, total: list.items.length }
+      : list;
+    return boundNavResult("completion", bounded);
+  }
+  return boundNavResult("completion", result);
 }
 
 /** findSymbol is workspace/symbol narrowed to the exact (or dot-suffixed) name. */

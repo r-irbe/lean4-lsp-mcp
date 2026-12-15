@@ -12,13 +12,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 
-/** Files/dirs that mark a directory as a Lake project root. */
-export const LAKE_ROOT_MARKERS = [
+const LAKE_PROJECT_FILES = [
   "lakefile.lean",
   "lakefile.toml",
   "lake-manifest.json",
-  "packages",
 ] as const;
+
+/** Files and workspace layouts that identify a Lake root. */
+export const LAKE_ROOT_MARKERS = [...LAKE_PROJECT_FILES, "packages"] as const;
 
 /** Toolchain pins alone identify a Lean root when no lakefile is present. */
 export const TOOLCHAIN_MARKERS = ["lean-toolchain"] as const;
@@ -34,10 +35,21 @@ export interface ProjectRootResolution {
   marker: string;
 }
 
+/** True when the packages directory contains a Lake project. */
+export function hasLakePackages(dir: string): boolean {
+  const packagesDir = path.join(dir, "packages");
+  try {
+    return fs.readdirSync(packagesDir, { withFileTypes: true }).some(entry =>
+      entry.isDirectory() && findMarker(path.join(packagesDir, entry.name), LAKE_PROJECT_FILES) !== "");
+  } catch {
+    return false;
+  }
+}
+
 export function findMarker(dir: string, markers: readonly string[]): string {
   for (const marker of markers) {
     try {
-      if (fs.existsSync(path.join(dir, marker))) return marker;
+      if (marker === "packages" ? hasLakePackages(dir) : fs.existsSync(path.join(dir, marker))) return marker;
     } catch {
       // unreadable directory: treat as no marker
     }
@@ -102,6 +114,7 @@ export interface LeanCompilerIdentity {
   readonly dev: string;
   readonly ino: string;
   readonly size: string;
+  readonly mode: string;
   readonly mtimeNs: string;
   readonly ctimeNs: string;
 }
@@ -112,7 +125,7 @@ export function captureLeanCompilerIdentity(compilerPath: string): LeanCompilerI
   return {
     realpath: fs.realpathSync(compilerPath),
     symlink: lst.isSymbolicLink(),
-    dev: st.dev.toString(), ino: st.ino.toString(), size: st.size.toString(),
+    dev: st.dev.toString(), ino: st.ino.toString(), size: st.size.toString(), mode: st.mode.toString(),
     mtimeNs: st.mtimeNs.toString(), ctimeNs: st.ctimeNs.toString(),
   };
 }
@@ -131,7 +144,8 @@ export function leanEnvironmentFingerprint(
   command: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
-  context?: LeanContext
+  context?: LeanContext,
+  analyzerIdentity?: LeanCompilerIdentity
 ): string {
   const pin = walkUp(root, TOOLCHAIN_MARKERS);
   let toolchain = "";
@@ -144,6 +158,7 @@ export function leanEnvironmentFingerprint(
   return createHash("sha256").update(JSON.stringify({
     root: path.resolve(root), command, args, pin: pin?.dir, toolchain, context, manifest,
     compiler: context ? captureLeanCompilerIdentity(context.compilerPath) : undefined,
+    analyzerIdentity,
     // Implicit invocations still depend on these inherited selection inputs.
     path: context ? undefined : env.PATH,
     elan: context ? undefined : env.ELAN_TOOLCHAIN,
