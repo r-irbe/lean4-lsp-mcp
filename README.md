@@ -126,6 +126,7 @@ See [`instructions.md`](./instructions.md) for copy-paste JSON payloads and agen
 [^mcp]: **Model Context Protocol (MCP)**: An open standard that lets AI coding assistants call external tools and language servers over stdio JSON-RPC.
 [^plausible]: **Plausible**: Lean 4's property-based testing library (similar to QuickCheck) that generates test inputs to find counterexamples to a theorem statement.
 
+
 ## Optional knowledge graph
 
 Set `PROVER_KNOWLEDGE_KZ` to the proof-skills release archive to enable concept

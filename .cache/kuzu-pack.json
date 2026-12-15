@@ -3,10 +3,10 @@
     "id": "lean4-lsp-mcp@0.8.0",
     "name": "lean4-lsp-mcp",
     "version": "0.8.0",
-    "size": 5707741,
-    "unpackedSize": 8822939,
-    "shasum": "59643afd7d4a09487b9183875be0cd24dfff1c77",
-    "integrity": "sha512-RpYaNmdNQnCMuyb8IoT9K7bOtNY8k95GyWGsJqtgtIyWojtjGeZFfUcAGOqGXZ5PJwtYx13N52lZ4xqKd+iJEA==",
+    "size": 1957358,
+    "unpackedSize": 4512110,
+    "shasum": "55772ff6fce0772598382ad01ffcc33c8874a11c",
+    "integrity": "sha512-JCFJdFf3Znx7fiAisyjrpKYl4NzTOiJxNEmteRZdDQmEbVlAu+fc0RW2iIbDkYToP8htKijjvRkm74eqSg/83A==",
     "filename": "lean4-lsp-mcp-0.8.0.tgz",
     "files": [
       {
@@ -267,6 +267,11 @@
       {
         "path": "dist/content_limits.js",
         "size": 1950,
+        "mode": 420
+      },
+      {
+        "path": "dist/index.d.ts",
+        "size": 23814,
         "mode": 420
       },
       {
@@ -705,6 +710,11 @@
         "mode": 420
       },
       {
+        "path": "tests/test_axiom_audit_scope.mjs",
+        "size": 2659,
+        "mode": 420
+      },
+      {
         "path": "tests/test_autoslim_resume.mjs",
         "size": 23146,
         "mode": 420
@@ -795,6 +805,8 @@
         "mode": 420
       },
       {
+        "path": "tests/test_lean_lsp_mcp.mjs",
+        "size": 28386,
         "path": "tests/test_lean_exec_stdin_eof.mjs",
         "size": 1183,
         "mode": 420
@@ -831,6 +843,7 @@
       },
       {
         "path": "tests/test_rules_fixtures.mjs",
+        "size": 11172,
         "size": 11352,
         "mode": 420
       },
