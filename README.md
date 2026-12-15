@@ -108,6 +108,8 @@ See [`instructions.md`](./instructions.md) for copy-paste JSON payloads and agen
 | `lean_cross_itp_concordance` | `concept` | Maps tactics and concepts across Coq/Rocq, Isabelle, HOL Light, Agda, and Lean 4. |
 | `lean_axiom_closure` | `symbol` | Runs `#print axioms` to verify a theorem uses no `sorryAx` or custom axioms. |
 | `lean_file_outline` | `filePath` (optional `maxDeclarations`) | Imports and declaration names, kinds, 1-based source ranges, and type signatures. Uses live LSP `documentSymbol` ranges when available; otherwise parses the source deterministically. Reads are confined to the project and admitted module roots and bounded to 256 KiB. |
+| `lean_code_actions` | `filePath`, `line` (optional `col` / `endLine` / `endCol`) | Read-only LSP quick fixes and resolved “Try This” edits for `simp?`, `exact?`, and `apply?`. Returns 1-based text edits and never applies them. |
+| `lean_build` | optional `clean`, `fetchCache` | Guarded `lake clean` / `lake exe cache get` / `lake build` sequence with structured status, exit code, duration, and bounded output. Refuses concurrent builds and refreshes the LSP worker after success. |
 | `lean_code_actions` | `filePath`, `line` (optional `col` / `endLine` / `endCol`) | Read-only LSP quick fixes and resolved "Try This" edits for `simp?`, `exact?`, and `apply?`. Returns 1-based text edits and never applies them. |
 | `lean_get_widgets` | `filePath`, `line`, `col` | Panel widgets at a position via Lean RPC (proof visualizations, `#html`, custom widgets). |
 | `lean_get_widget_source` | `filePath`, `javascriptHash` (optional `line` / `col`) | JavaScript source for a widget module by its decimal hash. |
@@ -135,3 +137,7 @@ configuration. Point standalone deployments at the small proof-skills release
 archive when local collections must stay outside the search service.
 
 See the [graph examples and result limits](USER_GUIDE.md#35-search-and-explore-the-knowledge-graph).
+
+### Axiom audit evidence scope
+
+`lean_metrics` with `action="axiom_audit"` (and its internal `lean_axiom_audit` handler) performs a source-text scan only. Its `clean` field means no local axiom declarations or sorry tokens were detected by that scan; it does not establish compiled correctness or transitive axiom closure. JSON results identify `evidence_kind="source-text-scan"`, `transitive_axiom_closure_checked=false` and `gate_eligible=false`. For declaration-level transitive axioms, use `lean_axiom_closure` with the declaring module, then apply the project's axiom whitelist. A source scan alone must not serve as a submission proof gate.

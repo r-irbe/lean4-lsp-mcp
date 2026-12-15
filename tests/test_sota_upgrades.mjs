@@ -12,6 +12,7 @@ import assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
+import "./test_theorem_preflight.mjs";
 import {
   McpServer,
   FileWorkerManager,
@@ -348,22 +349,24 @@ console.log("Running SOTA Upgrades Test Suite...");
     assert(skill.allowedTools.includes("lean_multi_attempt"));
     assert(skill.allowedTools.includes("lean_file_outline"));
     assert(skill.allowedTools.includes("lean_code_actions"));
+    assert(skill.allowedTools.includes("lean_build"));
     assert(
       skill.instructionsExcerpt.includes("project-domain-deltas.md"),
       "prioritizes and merges `*-domain-deltas.md` in skills-overrides/skills/"
     );
 
-    // Verify 5 canonical roles cover all 28 MCP tools + skill_aliases & packs resolution
+    // Verify the five canonical roles' tool coverage, and resolve aliases and pack skills.
     const toolkit = path.join(tmpDir, "skills");
-    const registryDir = path.join(toolkit, "agents", "facets");
+    const registry = path.join(toolkit, "agents", "facets", "registry.json");
+    const verificationSkill = path.join(toolkit, "skills", "lean-verification-gate", "SKILL.md");
     const packSkill = path.join(toolkit, "packs", "applied-strategy", "skills", "math-strategy-studio");
-    fs.mkdirSync(registryDir, { recursive: true });
+    const alias = `lean-enforcement-${path.basename(tmpDir)}`;
+    fs.mkdirSync(path.dirname(registry), { recursive: true });
+    fs.mkdirSync(path.dirname(verificationSkill), { recursive: true });
     fs.mkdirSync(packSkill, { recursive: true });
-    fs.writeFileSync(path.join(registryDir, "registry.json"), JSON.stringify({
-      skill_aliases: { "lean-enforcement": "lean-verification-gate" },
-    }));
-    fs.writeFileSync(path.join(packSkill, "SKILL.md"), "# Math Strategy Studio\n");
-    const aliasedDispatch = JSON.parse(
+    fs.writeFileSync(verificationSkill, "# Lean verification gate\n");
+    fs.writeFileSync(path.join(packSkill, "SKILL.md"), "# Math strategy studio\n");
+    const dispatchAlias = async () => JSON.parse(
       await server.executeTool("lean_skill_dispatch", {
         skillOrQuery: alias,
         role: "auditor",
@@ -388,7 +391,7 @@ console.log("Running SOTA Upgrades Test Suite...");
       })
     );
     assert.strictEqual(packDispatch.skill, "math-strategy-studio", "resolves opt-in pack skill via packs/*/skills/");
-    assert.strictEqual(packDispatch.sourcePath, path.join(packSkill, "SKILL.md"));
+    assert.ok(packDispatch.sourcePath.endsWith(path.join("packs", "applied-strategy", "skills", "math-strategy-studio", "SKILL.md")));
 
     const allCoveredTools = new Set();
     for (const rName of ["specifier", "prover", "auditor", "editor", "gardener"]) {
@@ -401,7 +404,14 @@ console.log("Running SOTA Upgrades Test Suite...");
       );
       for (const t of rp.allowedTools) allCoveredTools.add(t);
     }
-    assert.strictEqual(allCoveredTools.size, 28, `expected 5 canonical roles to cover all 28 MCP tools, got ${allCoveredTools.size}`);
+    const listedTools = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const advertisedTools = new Set(listedTools.result.tools.map(({ name }) => name));
+    const toolsOutsideCanonicalRoles = new Set([
+      "lean_cone_query", "lean_proof_clones", "lean_kernel_whnf_hotspots", "lean_superopt_replay",
+    ]);
+    assert.deepStrictEqual(allCoveredTools, advertisedTools.difference(toolsOutsideCanonicalRoles));
+    assert.deepStrictEqual(advertisedTools.difference(allCoveredTools), toolsOutsideCanonicalRoles);
+    assert.strictEqual(allCoveredTools.size, 29, `expected 5 canonical roles to cover all 29 MCP tools, got ${allCoveredTools.size}`);
 
     // 6g. lean_theorem_preflight
     const preflight = JSON.parse(
