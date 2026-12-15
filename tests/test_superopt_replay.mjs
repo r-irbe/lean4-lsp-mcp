@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { McpServer, TOOL_DEFINITIONS } from "../src/index.ts";
+import { fakeLeanFixture } from "./superopt_fake_lean.mjs";
 import {
   SUPEROPT_REPLAY_LEAN_VERSION,
   SUPEROPT_REPLAY_SYMBOL,
@@ -273,7 +274,7 @@ test("prepareSuperoptReplay rejects malformed proposals, operands, and IR eviden
   );
 });
 
-test("lean_superopt_replay MCP tool enforces Lean 4.33.1 context and verifies kernel axiom output", async () => {
+test("lean_superopt_replay MCP tool enforces Lean 4.33.1 context and verifies kernel axiom output", async (t) => {
   assert.ok(TOOL_DEFINITIONS.some((t) => t.name === "lean_superopt_replay"));
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-replay-mcp-"));
   try {
@@ -286,27 +287,11 @@ test("lean_superopt_replay MCP tool enforces Lean 4.33.1 context and verifies ke
     );
     srvNoCtx.dispose();
 
-    const binDir = path.join(tmpDir, "bin");
-    fs.mkdirSync(binDir, { recursive: true });
-    const fakeLean = path.join(binDir, "lean");
+    const { compilerPath: fakeLean, write: writeFakeLean } = fakeLeanFixture(
+      t, tmpDir, SUPEROPT_REPLAY_LEAN_VERSION, SUPEROPT_REPLAY_SYMBOL,
+    );
     const modRoot = path.join(tmpDir, "mods");
     fs.mkdirSync(modRoot, { recursive: true });
-
-    const writeFakeLean = (axiomLine) => {
-      fs.writeFileSync(
-        fakeLean,
-        [
-          "#!/bin/sh",
-          'if [ "$1" = "--version" ]; then',
-          `  echo "Lean (version ${SUPEROPT_REPLAY_LEAN_VERSION}, x86_64)"`,
-          "  exit 0",
-          "fi",
-          "cat >/dev/null",
-          `echo "'${SUPEROPT_REPLAY_SYMBOL}' ${axiomLine}"`,
-        ].join("\n"),
-        { mode: 0o755 },
-      );
-    };
 
     writeFakeLean("depends on axioms: [propext]");
     const srvWrongVer = new McpServer(tmpDir, {

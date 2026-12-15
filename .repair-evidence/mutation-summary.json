@@ -1,0 +1,84 @@
+{
+  "uniqueCompileValidIntendedKills": [
+    {
+      "name": "nearest-root",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/src/project_root.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "nested toolchain boundary resolves consistently",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/nearest-root-tests.log",
+      "checkpoint": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/checkpoint.json"
+    },
+    {
+      "name": "session-context-reuse",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/src/index.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "session pin A/B/A and late exit",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/session-context-reuse-tests.log",
+      "checkpoint": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/checkpoint.json"
+    },
+    {
+      "name": "version-admission",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lean-context.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "loads a trusted typed Lean context into the registered producer without global module roots",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/version-admission-tests.log",
+      "checkpoint": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/checkpoint.json"
+    },
+    {
+      "name": "target-include-plan",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lean-context.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "uses only the admitted A/B/A target includes and preserves genuine C errors",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/target-include-plan-tests.log",
+      "checkpoint": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/checkpoint.json"
+    },
+    {
+      "name": "registry-trust",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lsp/config.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "refuses project Lean context under untrusted or unknown pi trust without falling back to ambient Lake",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/registry-trust-tests.log",
+      "checkpoint": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/checkpoint.json"
+    },
+    {
+      "name": "rejected-context-presence",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lsp/config.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "does not fall back to ambient Lake when the schema rejects an explicitly requested context",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/rejected-context-presence-tests.log",
+      "checkpoint": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-2/checkpoint.json"
+    },
+    {
+      "name": "generated-context-gate",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/dispatch/runners/cpp-check.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "reports actionable environment-unavailable rather than a target source error without context",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/generated-context-gate-tests.log",
+      "checkpoint": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations-attempt-3/checkpoint.json"
+    }
+  ],
+  "count": 7,
+  "survivingAcceptedMutants": [],
+  "invalidAttempts": [
+    "Attempt 1 stale expected-title metadata stopped before classification; that version mutant only counted after attempt-2 rerun.",
+    "Attempt 2 constant-false generated-context mutant failed TypeScript narrowing: compile-invalid, not a kill."
+  ],
+  "standardMutateToolExecuted": false,
+  "alternativeProtocolSupervisorApproved": true,
+  "allSourceAndGeneratedRestorationVerifiedIn": "source-manifest.json",
+  "finalUnmutatedTests": "MCP 18/18; pi-lens related 43/43; broader failures remain explicitly reported."
+}

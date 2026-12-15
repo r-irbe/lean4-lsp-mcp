@@ -12,13 +12,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 
-/** Files/dirs that mark a directory as a Lake project root. */
-export const LAKE_ROOT_MARKERS = [
+const LAKE_PROJECT_FILES = [
   "lakefile.lean",
   "lakefile.toml",
   "lake-manifest.json",
-  "packages",
 ] as const;
+
+/** Files and workspace layouts that identify a Lake root. */
+export const LAKE_ROOT_MARKERS = [...LAKE_PROJECT_FILES, "packages"] as const;
 
 /** Toolchain pins alone identify a Lean root when no lakefile is present. */
 export const TOOLCHAIN_MARKERS = ["lean-toolchain"] as const;
@@ -34,10 +35,21 @@ export interface ProjectRootResolution {
   marker: string;
 }
 
+/** True when the packages directory contains a Lake project. */
+export function hasLakePackages(dir: string): boolean {
+  const packagesDir = path.join(dir, "packages");
+  try {
+    return fs.readdirSync(packagesDir, { withFileTypes: true }).some(entry =>
+      entry.isDirectory() && findMarker(path.join(packagesDir, entry.name), LAKE_PROJECT_FILES) !== "");
+  } catch {
+    return false;
+  }
+}
+
 export function findMarker(dir: string, markers: readonly string[]): string {
   for (const marker of markers) {
     try {
-      if (fs.existsSync(path.join(dir, marker))) return marker;
+      if (marker === "packages" ? hasLakePackages(dir) : fs.existsSync(path.join(dir, marker))) return marker;
     } catch {
       // unreadable directory: treat as no marker
     }
@@ -102,6 +114,7 @@ export interface LeanCompilerIdentity {
   readonly dev: string;
   readonly ino: string;
   readonly size: string;
+  readonly mode: string;
   readonly mtimeNs: string;
   readonly ctimeNs: string;
 }
@@ -112,7 +125,7 @@ export function captureLeanCompilerIdentity(compilerPath: string): LeanCompilerI
   return {
     realpath: fs.realpathSync(compilerPath),
     symlink: lst.isSymbolicLink(),
-    dev: st.dev.toString(), ino: st.ino.toString(), size: st.size.toString(),
+    dev: st.dev.toString(), ino: st.ino.toString(), size: st.size.toString(), mode: st.mode.toString(),
     mtimeNs: st.mtimeNs.toString(), ctimeNs: st.ctimeNs.toString(),
   };
 }
@@ -245,6 +258,87 @@ export function validateLeanContext(value: unknown): LeanContext {
     fs.accessSync(requested, fs.constants.X_OK);
     const compilerPath = fs.realpathSync(requested);
     if (compilerPath !== path.resolve(requested)) return fail("compiler symlink paths unsupported; admit a direct installed lean binary without argv0-dependent indirection");
+    const moduleRoots = record.moduleRoots.map((root: string) => {
+      if (!fs.statSync(root).isDirectory()) return fail("module root is not a directory");
+      const resolved = fs.realpathSync(root);
+      if (resolved.includes(path.delimiter)) return fail("canonical module root contains a search-path delimiter");
+      return resolved;
+    });
+    return Object.freeze({
+      compilerPath,
+      targetVersion: record.targetVersion,
+      moduleRoots: Object.freeze(moduleRoots),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Invalid Lean context:")) throw error;
+    return fail("compiler or module root is unavailable; admit existing installed paths");
+  }
+}
+
+/** Worker identity includes the pin's contents, not just its directory/name. */
+export function leanEnvironmentFingerprint(
+  root: string,
+  command: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  context?: LeanContext
+): string {
+  const pin = walkUp(root, TOOLCHAIN_MARKERS);
+  let toolchain = "";
+  try { toolchain = pin ? fs.readFileSync(path.join(pin.dir, pin.marker), "utf8") : ""; }
+  catch { toolchain = "unreadable"; }
+  return createHash("sha256").update(JSON.stringify({
+    root: path.resolve(root), command, args, pin: pin?.dir, toolchain, context,
+    compiler: context ? fs.statSync(context.compilerPath, { bigint: true }).mtimeNs.toString() : undefined,
+    // Implicit invocations still depend on these inherited selection inputs.
+    path: context ? undefined : env.PATH,
+    elan: context ? undefined : env.ELAN_TOOLCHAIN,
+    modules: context ? context.moduleRoots : env.LEAN_PATH,
+  })).digest("hex");
+}
+
+/** Explicit host/exec-caller admission, never loaded implicitly from a project. */
+export interface LeanContext {
+  readonly compilerPath: string;
+  readonly targetVersion: string;
+  readonly moduleRoots: readonly string[];
+}
+
+export const LEAN_CONTEXT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    compilerPath: { type: "string", description: "Trusted absolute path to an installed lean executable" },
+    targetVersion: { type: "string", description: "Exact Lean version, e.g. 4.35.0 or 4.36.0-rc1" },
+    moduleRoots: { type: "array", maxItems: 32, items: { type: "string" }, description: "Explicitly admitted absolute module directories; replaces inherited LEAN_PATH" },
+  },
+  required: ["compilerPath", "targetVersion", "moduleRoots"],
+} as const;
+
+export function validateLeanContext(value: unknown): LeanContext {
+  const fail = (reason: string): never => { throw new Error(`Invalid Lean context: ${reason}`); };
+  if (!value || typeof value !== "object" || Array.isArray(value)) return fail("expected an object");
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => !["compilerPath", "targetVersion", "moduleRoots"].includes(key))) {
+    return fail("only compilerPath, targetVersion and moduleRoots are admitted");
+  }
+  const absolutePath = (input: unknown): input is string =>
+    typeof input === "string" && input.length <= 4096 && !/[\0\r\n]/.test(input) && path.isAbsolute(input);
+  if (!absolutePath(record.compilerPath) || !/^lean(?:\.exe)?$/i.test(path.basename(record.compilerPath))) {
+    return fail("compilerPath must name an absolute lean executable");
+  }
+  if (typeof record.targetVersion !== "string" || !/^4\.\d+\.\d+(?:-[a-z]+\d+)?$/.test(record.targetVersion) || record.targetVersion.length > 64) {
+    return fail("targetVersion must be an exact Lean 4 version");
+  }
+  if (!Array.isArray(record.moduleRoots) || record.moduleRoots.length > 32 ||
+      record.moduleRoots.some((root) => !absolutePath(root) || root.includes(path.delimiter))) {
+    return fail("moduleRoots must be at most 32 absolute search-path-safe directories");
+  }
+  try {
+    if (!fs.statSync(record.compilerPath).isFile()) return fail("compilerPath is not a file");
+    fs.accessSync(record.compilerPath, fs.constants.X_OK);
+    const compilerPath = fs.realpathSync(record.compilerPath);
+    if (compilerPath !== path.resolve(record.compilerPath)) return fail("compiler symlink paths unsupported; admit a direct installed lean binary without argv0-dependent indirection");
     const moduleRoots = record.moduleRoots.map((root: string) => {
       if (!fs.statSync(root).isDirectory()) return fail("module root is not a directory");
       const resolved = fs.realpathSync(root);
