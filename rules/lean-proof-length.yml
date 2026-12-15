@@ -1,0 +1,20 @@
+id: rule-lean-proof-length
+language: Lean
+severity: warning
+message: "Runaway proof script exceeds 500 lines: extract intermediate lemmas"
+note: |
+  Monolithic proof scripts exceeding 500 lines indicate a failure to decompose the proof into
+  reusable intermediate lemmas (the FLT runaway script anti-pattern). Long proof scripts cause
+  severe compiler heartbeat inflation, memory exhaustion, and prevent parallel kernel checking.
+  Refactor by decomposing into <= 3-step lemma hierarchies, extracting structural sub-goals into
+  standalone lemmas.
+scope: theorem-proof
+rule:
+  regex: '^(?:[^\n]+\n){500}[^\n]+'
+metadata:
+  category: complexity
+  weight: 75
+tags:
+  - lean
+  - complexity
+  - flt-anti-pattern

@@ -5,16 +5,101 @@
  * Directly indexes and queries the canonical 29-book, 1,759-section
  * ITP / Lean formalization knowledge base (`lean-knowledge.kz` / `prover_knowledge.kz`).
  *
- * Strict 7-bit ASCII only (INV-001).
+ * Scoped Unicode policy (INV-001; typographic-free by default).
  */
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as zlib from "node:zlib";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+/**
+ * Pure-Node ZIP Central Directory reader using node:zlib.
+ * Eliminates external `unzip` subprocess dependencies when loading .kz archives.
+ */
+export function readZipEntries(zipBuffer: Buffer, wantedNames?: Set<string>): Map<string, Buffer> {
+  const entries = new Map<string, Buffer>();
+  if (zipBuffer.length < 22) {
+    throw new Error("Invalid ZIP archive: buffer shorter than EOCD record");
+  }
+
+  let eocdPos = -1;
+  const minEocd = Math.max(0, zipBuffer.length - 65557);
+  for (let pos = zipBuffer.length - 22; pos >= minEocd; pos--) {
+    if (zipBuffer.readUInt32LE(pos) === 0x06054b50) {
+      const commentLen = zipBuffer.readUInt16LE(pos + 20);
+      if (pos + 22 + commentLen <= zipBuffer.length) {
+        eocdPos = pos;
+        break;
+      }
+    }
+  }
+  if (eocdPos < 0) {
+    throw new Error("Invalid ZIP archive: End of Central Directory signature not found");
+  }
+
+  const totalEntries = zipBuffer.readUInt16LE(eocdPos + 10);
+  const cdSize = zipBuffer.readUInt32LE(eocdPos + 12);
+  const cdOffset = zipBuffer.readUInt32LE(eocdPos + 16);
+  if (cdOffset + cdSize > zipBuffer.length) {
+    throw new Error("Invalid ZIP archive: Central Directory out of bounds");
+  }
+
+  let cdPos = cdOffset;
+  for (let i = 0; i < totalEntries && cdPos + 46 <= cdOffset + cdSize; i++) {
+    if (zipBuffer.readUInt32LE(cdPos) !== 0x02014b50) {
+      throw new Error("Invalid ZIP archive: malformed Central Directory file header");
+    }
+    const method = zipBuffer.readUInt16LE(cdPos + 10);
+    const compressedSize = zipBuffer.readUInt32LE(cdPos + 20);
+    const nameLen = zipBuffer.readUInt16LE(cdPos + 28);
+    const extraLen = zipBuffer.readUInt16LE(cdPos + 30);
+    const commentLen = zipBuffer.readUInt16LE(cdPos + 32);
+    const localHeaderOffset = zipBuffer.readUInt32LE(cdPos + 42);
+
+    const rawName = zipBuffer.subarray(cdPos + 46, cdPos + 46 + nameLen).toString("utf-8");
+    const baseName = path.posix.basename(rawName.replace(/\\/g, "/"));
+    cdPos += 46 + nameLen + extraLen + commentLen;
+
+    if (rawName.endsWith("/")) continue;
+    const matchKey =
+      !wantedNames
+        ? rawName
+        : wantedNames.has(rawName)
+          ? rawName
+          : wantedNames.has(baseName)
+            ? baseName
+            : "";
+    if (!matchKey) continue;
+
+    if (localHeaderOffset + 30 > zipBuffer.length || zipBuffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error(`Invalid ZIP archive: malformed local header for ${rawName}`);
+    }
+    const localNameLen = zipBuffer.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = zipBuffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > zipBuffer.length) {
+      throw new Error(`Invalid ZIP archive: truncated entry payload for ${rawName}`);
+    }
+    const compressedSlice = zipBuffer.subarray(dataStart, dataEnd);
+    let payload: Buffer;
+    if (method === 0) {
+      payload = Buffer.from(compressedSlice);
+    } else if (method === 8) {
+      payload = zlib.inflateRawSync(compressedSlice);
+    } else {
+      throw new Error(`Unsupported ZIP compression method ${method} for ${rawName}`);
+    }
+    entries.set(matchKey, payload);
+  }
+
+  return entries;
+}
 
 export interface BookRecord {
   key: string;
@@ -93,41 +178,7 @@ export interface KuzuGraphOptions {
   kzPath?: string;
   dbPath?: string;
   configPath?: string;
-  workspaceRoot?: string;
   pythonBin?: string;
-}
-
-function collectCandidateRoots(workspaceRoot?: string): string[] {
-  const roots: string[] = [];
-  const seen = new Set<string>();
-  const addRoot = (dir: string | undefined) => {
-    if (!dir) return;
-    const resolved = path.resolve(dir);
-    if (!seen.has(resolved)) {
-      seen.add(resolved);
-      roots.push(resolved);
-    }
-  };
-
-  const seeds = [
-    workspaceRoot,
-    process.env.LEAN_PROJECT_ROOT,
-    process.env.WORKSPACE_ROOT,
-    process.cwd(),
-    __dirname,
-  ];
-
-  for (const seed of seeds) {
-    if (!seed) continue;
-    let curr = path.resolve(seed);
-    for (let depth = 0; depth < 8; depth++) {
-      addRoot(curr);
-      const parent = path.dirname(curr);
-      if (parent === curr) break;
-      curr = parent;
-    }
-  }
-  return roots;
 }
 
 export class KuzuKnowledgeGraph {
@@ -151,37 +202,17 @@ export class KuzuKnowledgeGraph {
         : { ...(kzPathOrOptions || {}), ...(options || {}) };
 
     this.pythonBin = opts.pythonBin;
-    const candidateRoots = collectCandidateRoots(opts.workspaceRoot);
 
-    // 1. Resolve .kuzu-config.json if available
-    const configCandidates: string[] = [
-      opts.configPath || "",
-      process.env.LEAN_KUZU_CONFIG_PATH || "",
-      process.env.KUZU_CONFIG || "",
-    ];
-    for (const root of candidateRoots) {
-      configCandidates.push(path.join(root, ".kuzu-config.json"));
-      const docsDir = path.join(root, "docs");
-      if (fs.existsSync(docsDir)) {
-        try {
-          for (const ent of fs.readdirSync(docsDir, { withFileTypes: true })) {
-            if (ent.isDirectory()) {
-              configCandidates.push(path.join(docsDir, ent.name, ".kuzu-config.json"));
-            }
-          }
-        } catch {
-          // Ignore unreadable docs directory
-        }
-      }
-    }
-
+    // A graph can contain private data. Only load sources selected by the caller.
+    const configCandidates = [opts.configPath || process.env.LEAN_KUZU_CONFIG_PATH ||
+      process.env.KUZU_CONFIG || ""];
     for (const cp of configCandidates) {
       if (cp && fs.existsSync(cp)) {
         try {
           const raw = fs.readFileSync(cp, "utf-8");
           const parsed = JSON.parse(raw);
           if (parsed && Array.isArray(parsed.databases)) {
-            this.configPath = cp;
+            this.configPath = path.resolve(cp);
             this.federationConfig = {
               version: parsed.version || "1.0",
               projectName: parsed.project_name || parsed.projectName,
@@ -218,33 +249,6 @@ export class KuzuKnowledgeGraph {
         this.dbPath = path.resolve(cfgRoot, primaryDb.path);
       }
     }
-    if (!this.dbPath) {
-      for (const root of candidateRoots) {
-        const candDb = path.join(root, "kuzu_db");
-        if (fs.existsSync(candDb)) {
-          this.dbPath = candDb;
-          break;
-        }
-        const docsDir = path.join(root, "docs");
-        if (fs.existsSync(docsDir)) {
-          try {
-            for (const ent of fs.readdirSync(docsDir, { withFileTypes: true })) {
-              if (ent.isDirectory()) {
-                const subDb = path.join(docsDir, ent.name, "kuzu_db");
-                if (fs.existsSync(subDb)) {
-                  this.dbPath = subDb;
-                  break;
-                }
-              }
-            }
-          } catch {
-            // Ignore unreadable docs directory
-          }
-          if (this.dbPath) break;
-        }
-      }
-    }
-
     // 3. Resolve .kz archive path
     const explicitKz =
       opts.kzPath ||
@@ -253,15 +257,16 @@ export class KuzuKnowledgeGraph {
       process.env.PROVER_KNOWLEDGE_KZ ||
       (explicitDbPath.endsWith(".kz") ? explicitDbPath : "");
 
-    if (explicitKz && fs.existsSync(explicitKz)) {
+    if (explicitKz) {
       this.kzPath = path.resolve(explicitKz);
     } else {
       let configArchive = "";
       if (this.federationConfig && this.configPath) {
         const root = path.dirname(this.configPath);
         for (const db of this.federationConfig.databases) {
-          if (db.archivePath) {
+          if (db.enabled && db.archivePath) {
             const resolved = path.resolve(root, db.archivePath);
+            configArchive ||= resolved;
             if (fs.existsSync(resolved)) {
               configArchive = resolved;
               break;
@@ -270,24 +275,13 @@ export class KuzuKnowledgeGraph {
         }
       }
 
-      const candidates: string[] = [
-        configArchive,
-        path.resolve(__dirname, "../data/lean-knowledge.kz"),
-        path.resolve(__dirname, "../../data/lean-knowledge.kz"),
-      ];
-      if (this.dbPath && !this.dbPath.endsWith(".kz")) {
-        candidates.push(path.join(path.dirname(this.dbPath), "kuzu", "prover_knowledge.kz"));
-        candidates.push(path.join(path.dirname(this.dbPath), "kuzu", "lean-knowledge.kz"));
-      }
-      for (const root of candidateRoots) {
-        candidates.push(path.join(root, "kuzu", "prover_knowledge.kz"));
-        candidates.push(path.join(root, "kuzu", "lean-knowledge.kz"));
-        candidates.push(path.join(root, "data", "lean-knowledge.kz"));
-        candidates.push(path.join(root, "skills", "kuzu", "prover_knowledge.kz"));
-        candidates.push(path.join(root, "skills", "kuzu", "lean-knowledge.kz"));
-      }
-      this.kzPath = candidates.find((p) => p && fs.existsSync(p)) || "";
+      this.kzPath = configArchive;
     }
+  }
+
+  public archiveStatus(): "ready" | "unavailable" | "unconfigured" {
+    if (this.load()) return "ready";
+    return this.kzPath ? "unavailable" : "unconfigured";
   }
 
   /**
@@ -299,11 +293,17 @@ export class KuzuKnowledgeGraph {
     }
 
     try {
-      // Read Book.csv from zip
-      const bookCsv = execFileSync("unzip", ["-p", this.kzPath, "Book.csv"], {
-        encoding: "utf-8",
-        maxBuffer: 10 * 1024 * 1024,
-      });
+      const zipBuffer = fs.readFileSync(this.kzPath);
+      const wanted = new Set(["Book.csv", "Section.csv", "Concept.csv", "Zettel.csv", "Concordance.csv"]);
+      const zipEntries = readZipEntries(zipBuffer, wanted);
+      const bookBuf = zipEntries.get("Book.csv");
+      const sectionBuf = zipEntries.get("Section.csv");
+      if (!bookBuf || !sectionBuf) {
+        return false;
+      }
+
+      // Parse Book.csv from zip
+      const bookCsv = bookBuf.toString("utf-8");
       for (const line of bookCsv.split("\n")) {
         const trimmed = line.trim();
         if (!trimmed) continue;
@@ -321,11 +321,8 @@ export class KuzuKnowledgeGraph {
         }
       }
 
-      // Read Section.csv from zip
-      const sectionCsv = execFileSync("unzip", ["-p", this.kzPath, "Section.csv"], {
-        encoding: "utf-8",
-        maxBuffer: 25 * 1024 * 1024,
-      });
+      // Parse Section.csv from zip
+      const sectionCsv = sectionBuf.toString("utf-8");
       for (const line of sectionCsv.split("\n")) {
         const trimmed = line.trim();
         if (!trimmed) continue;
@@ -348,13 +345,10 @@ export class KuzuKnowledgeGraph {
         }
       }
 
-      // Try reading Concept.csv from zip if present
-      try {
-        const conceptCsv = execFileSync("unzip", ["-p", this.kzPath, "Concept.csv"], {
-          encoding: "utf-8",
-          maxBuffer: 10 * 1024 * 1024,
-          stdio: ["ignore", "pipe", "ignore"],
-        });
+      // Parse Concept.csv from zip if present
+      const conceptBuf = zipEntries.get("Concept.csv");
+      if (conceptBuf) {
+        const conceptCsv = conceptBuf.toString("utf-8");
         for (const line of conceptCsv.split("\n")) {
           const trimmed = line.trim();
           if (!trimmed) continue;
@@ -369,17 +363,12 @@ export class KuzuKnowledgeGraph {
             });
           }
         }
-      } catch {
-        // Concept.csv optional
       }
 
-      // Try reading Zettel.csv from zip if present
-      try {
-        const zettelCsv = execFileSync("unzip", ["-p", this.kzPath, "Zettel.csv"], {
-          encoding: "utf-8",
-          maxBuffer: 20 * 1024 * 1024,
-          stdio: ["ignore", "pipe", "ignore"],
-        });
+      // Parse Zettel.csv from zip if present
+      const zettelBuf = zipEntries.get("Zettel.csv");
+      if (zettelBuf) {
+        const zettelCsv = zettelBuf.toString("utf-8");
         for (const line of zettelCsv.split("\n")) {
           const trimmed = line.trim();
           if (!trimmed) continue;
@@ -398,17 +387,12 @@ export class KuzuKnowledgeGraph {
             });
           }
         }
-      } catch {
-        // Zettel.csv optional
       }
 
-      // Try reading Concordance.csv from zip if present
-      try {
-        const concCsv = execFileSync("unzip", ["-p", this.kzPath, "Concordance.csv"], {
-          encoding: "utf-8",
-          maxBuffer: 10 * 1024 * 1024,
-          stdio: ["ignore", "pipe", "ignore"],
-        });
+      // Parse Concordance.csv from zip if present
+      const concBuf = zipEntries.get("Concordance.csv");
+      if (concBuf) {
+        const concCsv = concBuf.toString("utf-8");
         for (const line of concCsv.split("\n")) {
           const trimmed = line.trim();
           if (!trimmed) continue;
@@ -422,8 +406,6 @@ export class KuzuKnowledgeGraph {
             });
           }
         }
-      } catch {
-        // Concordance.csv optional
       }
 
       this.loaded = true;
@@ -443,7 +425,9 @@ export class KuzuKnowledgeGraph {
     const terms = query
       .toLowerCase()
       .split(/\s+/)
-      .filter((t) => t.length > 2);
+      // Short letter/number names such as Z3 and F2 carry technical meaning.
+      // Keep filtering short prose and bare numbers as before.
+      .filter((t) => t.length > 2 || (t.length === 2 && /\p{L}/u.test(t) && /\p{N}/u.test(t)));
     if (terms.length === 0) return [];
 
     const results: KuzuSearchResult[] = [];
@@ -557,7 +541,7 @@ export class KuzuKnowledgeGraph {
    */
   public cacheSymbol(moduleName: string, symbolName: string, typeSig: string): boolean {
     if (!this.federationConfig || !this.configPath) return false;
-    const cacheDb = this.federationConfig.databases.find((d) => d.id === "lsp_cache" && d.enabled);
+    const cacheDb = this.federationConfig.databases.find((d) => d.id === "lsp_cache" && d.enabled && !d.readOnly);
     if (!cacheDb) return false;
 
     try {
@@ -589,8 +573,8 @@ export class KuzuKnowledgeGraph {
           "    from graph.kuzu_federation import FederatedKuzuEngine\n" +
           "except ImportError:\n" +
           "    from tools.gardener.kuzu_federation import FederatedKuzuEngine\n" +
-          "e = FederatedKuzuEngine(); e.cache_symbol(sys.argv[1], sys.argv[2], sys.argv[3])";
-        execFileSync(pyBin, ["-c", inlineCode, moduleName, symbolName, typeSig], {
+          "e = FederatedKuzuEngine(sys.argv[1]); e.cache_symbol(sys.argv[2], sys.argv[3], sys.argv[4])";
+        execFileSync(pyBin, ["-c", inlineCode, this.configPath, moduleName, symbolName, typeSig], {
           cwd: cfgDir,
           stdio: "ignore",
           timeout: 3000,

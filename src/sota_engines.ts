@@ -6,13 +6,14 @@
 //   - Question 7 (Proposal 5): `lean_minimal_hypotheses` (de-Bruijn + grouped-binder ablation) + `lean_profile_proof` (`lean --profile` wrapper)
 //   - Question 8 (Proposal 6): Hybrid Search (Rango/CoqPilot `similar_proofs`, `workspace/symbol`, Reciprocal Rank Fusion + `lean-explore` transitive dep boost, `detail: "summary" | "full"`)
 //   - Questions 4a, 10, 12b: `lean_skill_dispatch`, `lean_theorem_preflight`, and Multi-Prover Router (`.lean`, `.v`, `.thy`)
-// Strict 7-bit ASCII only (INV-001).
+// Scoped Unicode policy (INV-001; typographic-free by default).
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { LeanAbstractInterpreter } from "./abstract_interpreter.ts";
 import { auditLeanProofFidelity } from "./proof_fidelity_audit.ts";
 
@@ -35,13 +36,16 @@ export function lspRequestTimeoutMs(): number {
  * Normalizes a tactic goal string by stripping line-specific variable numbering, fenced wrappers,
  * and redundant whitespace, then computing a short SHA-256 shape hash (`Petanque` no-op detection).
  */
-export function computeGoalShapeHash(goalText: string): string {
-  const cleaned = (goalText || "")
+export function computeGoalShapeHash(goalText: string | null | undefined): string {
+  if (goalText === null || goalText === undefined) {
+    return "UNAVAILABLE";
+  }
+  const cleaned = goalText
     .replace(/^```[a-zA-Z0-9_-]*\s*/gm, "")
     .replace(/\s*```$/gm, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!cleaned || cleaned.startsWith("No active goals")) {
+  if (!cleaned || cleaned === "no goals" || cleaned.startsWith("No active goals")) {
     return "SOLVED";
   }
   return createHash("sha256").update(cleaned).digest("hex").slice(0, 16);
@@ -918,16 +922,54 @@ export const ROLE_MCP_PROFILES: Record<
   string,
   { allowedTools: string[]; soulOverlay: string }
 > = {
+  specifier: {
+    allowedTools: [
+      "lean_search",
+      "lean_lookup_symbol",
+      "lean_decl_references",
+      "lean_module_hierarchy",
+      "lean_tree_shake",
+      "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
+      "lean_diagnostics",
+      "lean_counterexample_search",
+      "lean_blueprint",
+      "lean_metrics",
+      "lean_theorem_preflight",
+      "lean_skill_dispatch",
+    ],
+    soulOverlay:
+      "Role: Specification & Blueprint Architect (Three-Part Spec, Counterexample-First, DAG Layer Discipline).",
+  },
   prover: {
     allowedTools: [
       "lean_goal",
       "lean_diagnostics",
+      "lean_server_status",
+      "lean_counterexample_search",
       "lean_multi_attempt",
       "lean_repair_proof",
+      "lean_autoslim",
       "lean_lookup_symbol",
+      "lean_decl_references",
+      "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
       "lean_search",
+      "lean_ffi",
+      "lean_exec",
       "lean_theorem_preflight",
       "lean_resync",
+      "lean_skill_dispatch",
     ],
     soulOverlay:
       "Role: Prover Specialist (LSP-First, Counterexample-First, Zero-Sorry Discipline).",
@@ -936,14 +978,75 @@ export const ROLE_MCP_PROFILES: Record<
     allowedTools: [
       "lean_axiom_closure",
       "lean_metrics",
+      "lean_tree_shake",
       "lean_diagnostics",
+      "lean_server_status",
+      "lean_counterexample_search",
       "lean_minimal_hypotheses",
       "lean_profile_proof",
+      "lean_lookup_symbol",
       "lean_decl_references",
       "lean_module_hierarchy",
+      "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
+      "lean_ffi",
+      "lean_search",
     ],
     soulOverlay:
       "Role: Kernel Guardian & Proof Fidelity Auditor (Zero Custom Axioms, Zero Vacuity).",
+  },
+  editor: {
+    allowedTools: [
+      "lean_goal",
+      "lean_diagnostics",
+      "lean_multi_attempt",
+      "lean_autoslim",
+      "lean_minimal_hypotheses",
+      "lean_profile_proof",
+      "lean_lookup_symbol",
+      "lean_decl_references",
+      "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
+      "lean_search",
+      "lean_blueprint",
+      "lean_metrics",
+      "lean_resync",
+    ],
+    soulOverlay:
+      "Role: Refactor & Pedagogy Editor (Abstraction-Concrete Duality, Sub-Lemma Extraction, Clear Exposition).",
+  },
+  gardener: {
+    allowedTools: [
+      "lean_search",
+      "lean_lookup_symbol",
+      "lean_decl_references",
+      "lean_module_hierarchy",
+      "lean_tree_shake",
+      "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
+      "lean_blueprint",
+      "lean_metrics",
+      "lean_axiom_closure",
+      "lean_server_status",
+      "lean_skill_dispatch",
+    ],
+    soulOverlay:
+      "Role: Corpus Gardener & RETRO Facilitator (Zettelkasten Curation, Dependency Hygiene, Upstream Porting).",
   },
   researcher: {
     allowedTools: [
@@ -951,27 +1054,54 @@ export const ROLE_MCP_PROFILES: Record<
       "lean_lookup_symbol",
       "lean_decl_references",
       "lean_module_hierarchy",
+      "lean_tree_shake",
+      "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
       "lean_blueprint",
+      "lean_metrics",
+      "lean_axiom_closure",
+      "lean_server_status",
+      "lean_skill_dispatch",
     ],
     soulOverlay:
       "Role: Epistemic & Premise Researcher (Triangulate across .ilean, Loogle, Kuzu, and Concordance).",
   },
   architect: {
     allowedTools: [
+      "lean_search",
+      "lean_lookup_symbol",
+      "lean_decl_references",
+      "lean_module_hierarchy",
+      "lean_tree_shake",
+      "lean_navigate",
+      "lean_file_outline",
+      "lean_build",
+      "lean_code_actions",
+      "lean_get_widgets",
+      "lean_get_widget_source",
+      "lean_hammer_premise",
+      "lean_diagnostics",
+      "lean_counterexample_search",
       "lean_blueprint",
       "lean_metrics",
-      "lean_module_hierarchy",
       "lean_theorem_preflight",
       "lean_skill_dispatch",
     ],
     soulOverlay:
-      "Role: Specification & Blueprint Architect (Three-Part Spec, DAG Layer Discipline).",
+      "Role: Specification & Blueprint Architect (Three-Part Spec, Counterexample-First, DAG Layer Discipline).",
   },
 };
 
 /**
  * Question 4a: `lean_skill_dispatch(skillOrQuery, role?, projectRoot?)`
- * Loads `skills/<slug>/SKILL.md`, automatically merges any local project overrides
+ * Loads `skills/<slug>/SKILL.md` or `packs/<pack>/skills/<slug>/SKILL.md` (resolving
+ * `agents/facets/registry.json` `skill_aliases` when `skillOrQuery` names a retired or
+ * pack-scoped skill), automatically merges any local project overrides
  * (`skills-overrides/skills/*-domain-deltas.md` + `<slug>.md` + `subst_table.json`),
  * and returns the role-scoped MCP allowlist.
  */
@@ -985,49 +1115,109 @@ export function dispatchLeanSkill(
     throw new Error("Missing required argument: 'skillOrQuery'");
   }
 
+  const skillsRepoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+  const candidateToolkitRoots = [
+    skillsRepoDir,
+    path.join(projectRoot, "skills"),
+    path.join(projectRoot, "vendor/proof-skills"),
+    path.resolve(projectRoot, "docs/lean/skills"),
+    path.join(os.homedir(), ".gemini/config/plugins/proof-skills"),
+  ];
   const candidateSkillRoots = [
     path.join(projectRoot, "skills/skills"),
     path.join(projectRoot, "skills"),
     path.join(projectRoot, "vendor/proof-skills/skills"),
     path.resolve(projectRoot, "docs/lean/skills/skills"),
+    path.join(skillsRepoDir, "skills"),
     path.join(os.homedir(), ".gemini/config/plugins/proof-skills/skills"),
     path.join(os.homedir(), ".claude/skills"),
   ];
 
-  // Look for local override layers in the project tree (including nested docs/*/lean/ layouts)
+  // Look for local override layers and nested docs/*/lean/skills layouts in projectRoot and skillsRepoDir
   const candidateOverrideDirs = [
     path.join(projectRoot, "skills-overrides"),
     path.resolve(projectRoot, "../skills-overrides"),
   ];
-  const docsRoot = path.join(projectRoot, "docs");
-  if (fs.existsSync(docsRoot)) {
+  for (const baseRoot of [projectRoot, skillsRepoDir]) {
+    const docsRoot = path.join(baseRoot, "docs");
+    if (fs.existsSync(docsRoot)) {
+      try {
+        for (const ent of fs.readdirSync(docsRoot, { withFileTypes: true })) {
+          if (ent.isDirectory()) {
+            candidateToolkitRoots.push(path.join(docsRoot, ent.name, "lean/skills"));
+            candidateSkillRoots.push(path.join(docsRoot, ent.name, "lean/skills/skills"));
+            candidateOverrideDirs.push(path.join(docsRoot, ent.name, "lean/skills-overrides"));
+          }
+        }
+      } catch {
+        // ignore unreadable docs dir
+      }
+    }
+  }
+
+  // Resolve `skill_aliases` from `agents/facets/registry.json` and `packs/*/skills/<slug>`
+  let resolvedTarget = query;
+  let aliasedFrom: string | null = null;
+  for (const tkRoot of candidateToolkitRoots) {
+    const regPath = path.join(tkRoot, "agents/facets/registry.json");
+    if (!fs.existsSync(regPath)) continue;
     try {
-      for (const ent of fs.readdirSync(docsRoot, { withFileTypes: true })) {
+      const reg = JSON.parse(fs.readFileSync(regPath, "utf-8"));
+      const aliases = reg?.skill_aliases;
+      if (aliases && typeof aliases === "object" && typeof aliases[query] === "string") {
+        resolvedTarget = aliases[query];
+        aliasedFrom = query;
+        break;
+      }
+    } catch {
+      // ignore malformed registry
+    }
+  }
+
+  // Expand `packs/*/skills` into candidateSkillRoots as well
+  for (const tkRoot of candidateToolkitRoots) {
+    const packsDir = path.join(tkRoot, "packs");
+    if (!fs.existsSync(packsDir)) continue;
+    try {
+      for (const ent of fs.readdirSync(packsDir, { withFileTypes: true })) {
         if (ent.isDirectory()) {
-          candidateSkillRoots.push(path.join(docsRoot, ent.name, "lean/skills/skills"));
-          candidateOverrideDirs.push(path.join(docsRoot, ent.name, "lean/skills-overrides"));
+          candidateSkillRoots.push(path.join(packsDir, ent.name, "skills"));
         }
       }
     } catch {
-      // ignore unreadable docs dir
+      // ignore unreadable packs dir
     }
   }
 
   let foundSkillPath: string | null = null;
-  let matchedSlug = query;
+  let matchedSlug = path.basename(resolvedTarget);
 
+  // If `resolvedTarget` is an explicit pack relative path (`packs/<pack>/skills/<slug>`), check toolkit roots directly first
+  if (resolvedTarget.includes("/")) {
+    for (const tkRoot of candidateToolkitRoots) {
+      const p = path.join(tkRoot, resolvedTarget, "SKILL.md");
+      if (fs.existsSync(p)) {
+        foundSkillPath = p;
+        matchedSlug = path.basename(resolvedTarget);
+        break;
+      }
+    }
+  }
+
+  const lookupSlug = matchedSlug;
   for (const root of candidateSkillRoots) {
+    if (foundSkillPath) break;
     if (!fs.existsSync(root)) continue;
-    const direct = path.join(root, query, "SKILL.md");
+    const direct = path.join(root, lookupSlug, "SKILL.md");
     if (fs.existsSync(direct)) {
       foundSkillPath = direct;
-      matchedSlug = query;
+      matchedSlug = lookupSlug;
       break;
     }
     try {
       const entries = fs.readdirSync(root, { withFileTypes: true });
       for (const ent of entries) {
-        if (ent.isDirectory() && ent.name.toLowerCase().includes(query.toLowerCase())) {
+        if (ent.isDirectory() && ent.name.toLowerCase().includes(lookupSlug.toLowerCase())) {
           const p = path.join(root, ent.name, "SKILL.md");
           if (fs.existsSync(p)) {
             foundSkillPath = p;
@@ -1111,6 +1301,7 @@ export function dispatchLeanSkill(
   return JSON.stringify(
     {
       skill: matchedSlug,
+      ...(aliasedFrom ? { aliasedFrom } : {}),
       sourcePath: foundSkillPath || "synthesized",
       projectRoot,
       role: roleKey,
@@ -1374,6 +1565,104 @@ export function profileLeanProof(
  * Helper for `lean_theorem_preflight`: combines static `lean-analyzer` diagnostics,
  * `altproof` route advice, and `similar_proofs` BM25 retrieval in one structured payload.
  */
+const preflightIdentifier = "(?:«[^»\\r\\n]+»|[\\p{L}\\p{Nl}_][\\p{L}\\p{M}\\p{N}_'!?]*)";
+const preflightName = preflightIdentifier + "(?:\\." + preflightIdentifier + ")*";
+const preflightTheorem = new RegExp(
+  "^(?:@\\[[^\\r\\n]*?\\][ \\t]*)*(?:(?:private|protected|public|scoped|noncomputable|unsafe)[ \\t]+)*" +
+  "(?:theorem|lemma)[ \\t]+(" + preflightName + ")", "u"
+);
+const preflightScope = new RegExp(
+  "^(namespace|section|mutual|end)\\b(?:[ \\t]+(" + preflightName + "))?", "u"
+);
+const preflightNameParts = new RegExp(preflightIdentifier, "gu");
+const preflightPeer = /^(?:@\[[^\r\n]*?\][ \t]*)*(?:(?:private|protected|public|scoped|noncomputable|unsafe|partial|local)[ \t]+)*(?:theorem|lemma|example|def|abbrev|opaque|instance|structure|class|inductive|coinductive|axiom)\b/;
+const preflightDirective = /^(?:@\[|#|(?:namespace|section|mutual|end|open|set_option|attribute|variable|universes?|include|omit|syntax|macro|macro_rules|elab|elab_rules|deriving|export|initialize|builtin_initialize|notation|infix[lr]?|prefix|postfix)\b)/;
+const preflightSyntaxTokens = /«[^»\r\n]+»|(?<![\p{L}\p{M}\p{N}_'])'(?:\\.|[^'\\\r\n])'|[([{⦃⟨]|[)\]}⦄⟩]|:=|\b(?:let|by)\b/gu;
+
+function preflightBracketDelta(token: string): number {
+  if (token in BINDER_CLOSE_MAP || token === "⟨") return 1;
+  return /^[)\]}⦄⟩]$/.test(token) ? -1 : 0;
+}
+
+function findPreflightTheorem(source: string, requestedName: string) {
+  const code = tokenizeLeanCommentsAndStrings(source).map(({ kind, text }) => {
+    if (kind === "code") return text;
+    const spaces = text.replace(/[^\r\n]/g, " ");
+    return kind === "string" && text.length >= 2 ? '"' + spaces.slice(1, -1) + '"' : spaces;
+  }).join("");
+  const lines = code.split("\n");
+  const offsets = [0];
+  const scopes: string[] = [];
+  const candidates: Array<{ name: string; line: number; headerOffset: number }> = [];
+  const boundaries: Array<{ line: number; indent: number; declaration: boolean }> = [];
+  const qualified = (requestedName.match(preflightNameParts)?.length ?? 0) > 1;
+  const requested = requestedName.replace(/^_root_\./, "");
+  let depth = 0;
+  for (const [line, text] of lines.entries()) {
+    offsets.push(offsets[line] + text.length + 1);
+    const insideBrackets = depth > 0;
+    for (const [token] of text.matchAll(preflightSyntaxTokens)) {
+      depth = Math.max(0, depth + preflightBracketDelta(token));
+    }
+    if (insideBrackets) continue;
+    const command = text.trimStart();
+    const indent = text.length - command.length;
+    const peerDeclaration = preflightPeer.test(command);
+    if (peerDeclaration || preflightDirective.test(command)) {
+      boundaries.push({ line, indent, declaration: peerDeclaration });
+    }
+    const scope = preflightScope.exec(command);
+    if (scope) {
+      if (scope[1] === "end") scopes.pop();
+      else scopes.push(scope[1] === "namespace" ? scope[2] ?? "" : "");
+      continue;
+    }
+    const head = preflightTheorem.exec(command);
+    if (!head) continue;
+    const [prefix, authoredName] = head;
+    const name = authoredName.startsWith("_root_.")
+      ? authoredName.slice("_root_.".length)
+      : [...scopes.filter(Boolean), authoredName].join(".");
+    const bareName = authoredName.match(preflightNameParts)?.at(-1);
+    if (qualified ? name === requested : bareName === requested) {
+      candidates.push({ name, line, headerOffset: indent + prefix.length });
+    }
+  }
+  if (candidates.length !== 1) {
+    return { status: candidates.length === 0 ? "missing" as const : "ambiguous" as const,
+      candidates: candidates.map(({ name, line }) => ({ name, line: line + 1 })) };
+  }
+
+  const [{ name, line, headerOffset }] = candidates;
+  const indent = lines[line].search(/\S/);
+  const next = boundaries.find((boundary) => boundary.line > line && (boundary.declaration || boundary.indent <= indent));
+  let lastLine = (next?.line ?? lines.length) - 1;
+  while (lastLine > line && !lines[lastLine].trim()) lastLine--;
+  const start = offsets[line];
+  const end = offsets[lastLine] + lines[lastLine].length;
+  const signatureAndProof = code.slice(start + headerOffset, end);
+  const details = { name, line: line + 1, endLine: lastLine + 1 };
+
+  // Tokens in comments and strings have already been masked. Ignore assignments
+  // inside binders, quoted identifiers and parenthesized terms.
+  depth = 0;
+  for (const token of signatureAndProof.matchAll(preflightSyntaxTokens)) {
+    const text = token[0];
+    depth += preflightBracketDelta(text);
+    if (text === ":=" && depth === 0) {
+      const { binderSection, returnSection } = splitDeclarationBinderAndReturn(signatureAndProof.slice(0, token.index));
+      const target = returnSection.slice(1).trim();
+      const proof = signatureAndProof.slice(token.index + 2).trim().replace(/^by\b\s*/, "");
+      if (target && proof) return {
+        status: "available" as const, ...details, raw: source.slice(start, end),
+        goal: [binderSection.trim(), "|- " + target].filter(Boolean).join("\n"), proof,
+      };
+      break;
+    } else if (depth === 0 && (text === "let" || text === "by")) break;
+  }
+  return { status: "unsupported" as const, ...details };
+}
+
 export function buildTheoremPreflightStatic(
   projectRoot: string,
   absFilePath: string,
@@ -1382,21 +1671,15 @@ export function buildTheoremPreflightStatic(
 ): string {
   const content = fs.existsSync(absFilePath) ? fs.readFileSync(absFilePath, "utf-8") : "";
   const interp = new LeanAbstractInterpreter();
-  const fidelityReport = auditLeanProofFidelity(content);
-  const thmDiags = fidelityReport.diagnostics.filter(
-    (d) => !theoremName || d.theoremName === theoremName || d.theoremName.endsWith(`.${theoremName}`)
-  );
-
-  // Extract declaration slice for altproof
-  const lines = content.split(/\r?\n/);
-  let declSlice = content.slice(0, 800);
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].includes(theoremName)) {
-      declSlice = lines.slice(i, Math.min(lines.length, i + 25)).join("\n");
-      break;
-    }
-  }
-  const altProof = interp.analyzeAltProof(declSlice, declSlice);
+  const fidelityReport = auditLeanProofFidelity(content, {
+    projectRoot: fs.existsSync(absFilePath) ? path.dirname(absFilePath) : projectRoot,
+  });
+  const declaration = findPreflightTheorem(content, theoremName);
+  const thmDiags = "line" in declaration ? fidelityReport.diagnostics.filter(
+    (d) => d.line >= declaration.line && d.line <= declaration.endLine
+  ) : [];
+  const altProof = declaration.status === "available"
+    ? interp.analyzeAltProof(declaration.goal, declaration.proof) : null;
   const corpusDocs: Array<{ filePath: string; content: string }> = [
     { filePath: path.relative(projectRoot, absFilePath), content },
   ];
@@ -1420,11 +1703,11 @@ export function buildTheoremPreflightStatic(
       // ignore unreadable sibling files
     }
   }
-  const similarProofs = retrieveSimilarProofsBM25(
-    `${theoremName} ${declSlice}`,
+  const similarProofs = declaration.status === "available" ? retrieveSimilarProofsBM25(
+    declaration.raw,
     corpusDocs,
     5
-  );
+  ) : [];
 
   return JSON.stringify(
     {
@@ -1432,12 +1715,15 @@ export function buildTheoremPreflightStatic(
       theoremName,
       phase0CounterexampleSearch: counterexampleResult,
       proofFidelityDiagnostics: thmDiags,
-      sairDiagnosticsCount: fidelityReport.sairDiagnostics.length,
+      kernelDiagnosticsCount: fidelityReport.kernelDiagnostics.length,
       altProofAdvisor: {
-        bestTactic: altProof.bestTactic,
-        bestEstimatedHeartbeats: altProof.bestEstimatedHeartbeats,
-        recommendations: altProof.recommendations.slice(0, 4),
-        relevantRoutes: altProof.relevantRoutes.slice(0, 3),
+        status: declaration.status,
+        ...("line" in declaration ? { declaration: { name: declaration.name, line: declaration.line } } : {}),
+        ...("candidates" in declaration ? { candidates: declaration.candidates } : {}),
+        bestTactic: altProof?.bestTactic ?? null,
+        bestEstimatedHeartbeats: altProof?.bestEstimatedHeartbeats ?? 0,
+        recommendations: altProof?.recommendations.slice(0, 4) ?? [],
+        relevantRoutes: altProof?.relevantRoutes.slice(0, 3) ?? [],
       },
       similarProofs: similarProofs.map((sp) => ({
         theoremName: sp.theoremName,

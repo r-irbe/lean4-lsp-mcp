@@ -1,6 +1,6 @@
 // tests/test_decl_references.mjs
 // Unit tests for .ilean `references` ingestion (Lean4IleanIndex.lookupReferences).
-// Strict 7-bit ASCII only (INV-001).
+// Scoped Unicode policy (INV-001; typographic-free by default).
 //
 // Regression origin: the .ilean reader consumed only `decls` and ignored the
 // `references` map, so the index knew where a name was declared but not which
@@ -18,6 +18,7 @@ import { Lean4IleanIndex } from "../src/index.ts";
 console.log("=== Testing .ilean declaration reference graph ===");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lean-ilean-"));
+fs.writeFileSync(path.join(root, "lakefile.toml"), 'name = "ilean_fixture"\n');
 const libDir = path.join(root, ".lake", "build", "lib", "lean");
 fs.mkdirSync(libDir, { recursive: true });
 
