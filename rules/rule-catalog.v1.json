@@ -1,0 +1,222 @@
+{
+  "schema": "lean-rules-catalog.v1",
+  "engine": "lean-rules",
+  "entries": [
+    {
+      "rule_id": "rule-lean-blueprint-annotation-hygiene",
+      "file": "lean-blueprint-annotation-hygiene.yml",
+      "family": "maintainability",
+      "canonical_concept": "lean-blueprint-annotation-hygiene",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-classical-leak",
+      "file": "lean-classical-leak.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-classical-leak",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-kernel-submission-gate",
+      "file": "lean-kernel-submission-gate.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-kernel-submission-gate",
+      "severity_default": "error",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-max-import-depth",
+      "file": "lean-max-import-depth.yml",
+      "family": "maintainability",
+      "canonical_concept": "lean-max-import-depth",
+      "severity_default": "warning",
+      "confidence": "medium",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-naming-hygiene",
+      "file": "lean-naming-hygiene.yml",
+      "family": "security",
+      "canonical_concept": "lean-naming-hygiene",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-native-decide",
+      "file": "lean-no-native-decide.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-no-native-decide",
+      "severity_default": "error",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-raw-float",
+      "file": "lean-no-raw-float.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-no-raw-float",
+      "severity_default": "error",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-redundant-idempotent-tactic",
+      "file": "lean-no-redundant-idempotent-tactic.yml",
+      "family": "performance",
+      "canonical_concept": "lean-no-redundant-idempotent-tactic",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-sorry-cheat",
+      "file": "lean-no-sorry-cheat.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-no-sorry-cheat",
+      "severity_default": "error",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-trailing-tactic-semicolon",
+      "file": "lean-no-trailing-tactic-semicolon.yml",
+      "family": "maintainability",
+      "canonical_concept": "lean-no-trailing-tactic-semicolon",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-unanchored-unfolding",
+      "file": "lean-no-unanchored-unfolding.yml",
+      "family": "performance",
+      "canonical_concept": "lean-no-unanchored-unfolding",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-unbounded-gevrey-norm",
+      "file": "lean-no-unbounded-gevrey-norm.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-no-unbounded-gevrey-norm",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-unbounded-heartbeats",
+      "file": "lean-no-unbounded-heartbeats.yml",
+      "family": "performance",
+      "canonical_concept": "lean-no-unbounded-heartbeats",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-unbounded-logarithmic-gradient",
+      "file": "lean-no-unbounded-logarithmic-gradient.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-no-unbounded-logarithmic-gradient",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-unbounded-piola-drift",
+      "file": "lean-no-unbounded-piola-drift.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-no-unbounded-piola-drift",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-unbounded-reynolds-stress",
+      "file": "lean-no-unbounded-reynolds-stress.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-no-unbounded-reynolds-stress",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-unbounded-swirl-amplification",
+      "file": "lean-no-unbounded-swirl-amplification.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-no-unbounded-swirl-amplification",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-no-uncertified-axiom",
+      "file": "lean-no-uncertified-axiom.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-no-uncertified-axiom",
+      "severity_default": "error",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-p2m-card-conformance",
+      "file": "lean-p2m-card-conformance.yml",
+      "family": "maintainability",
+      "canonical_concept": "lean-p2m-card-conformance",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-pedagogical-docstring-quality",
+      "file": "lean-pedagogical-docstring-quality.yml",
+      "family": "maintainability",
+      "canonical_concept": "lean-pedagogical-docstring-quality",
+      "severity_default": "warning",
+      "confidence": "medium",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-proof-length",
+      "file": "lean-proof-length.yml",
+      "family": "maintainability",
+      "canonical_concept": "lean-proof-length",
+      "severity_default": "warning",
+      "confidence": "medium",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-public-docstring-mandate",
+      "file": "lean-public-docstring-mandate.yml",
+      "family": "maintainability",
+      "canonical_concept": "lean-public-docstring-mandate",
+      "severity_default": "info",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-simp-unbundle-hazard",
+      "file": "lean-simp-unbundle-hazard.yml",
+      "family": "maintainability",
+      "canonical_concept": "lean-simp-unbundle-hazard",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    },
+    {
+      "rule_id": "rule-lean-undergeneral-universe",
+      "file": "lean-undergeneral-universe.yml",
+      "family": "reliability",
+      "canonical_concept": "lean-undergeneral-universe",
+      "severity_default": "warning",
+      "confidence": "high",
+      "status": "active"
+    }
+  ]
+}
