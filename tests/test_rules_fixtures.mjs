@@ -202,6 +202,9 @@ test("kernel profile activates rule-lean-kernel-submission-gate via runScan and 
       ["implemented_by.leanfix", "def fast (n : Nat) : Nat := n\n@[implemented_by fast]\ndef slow (n : Nat) : Nat := n\n"],
       ["extern_attr.leanfix", '@[extern "c_fn"]\nopaque extFn : Nat -> Nat\n'],
       ["of_reduce_bool.leanfix", 'theorem bad_reduce : 1 = 1 := Lean.ofReduceBool true rfl\n'],
+      ["of_reduce_nat.leanfix", 'theorem bad_nat : 1 = 1 := Lean.ofReduceNat 0 rfl\n'],
+      ["trust_compiler.leanfix", 'theorem bad_tc : 1 = 1 := Lean.trustCompiler\n'],
+      ["skip_kernel_tc.leanfix", 'set_option debug.skipKernelTC true\ntheorem bad_skip : 1 = 1 := rfl\n'],
       ["sorry_ax.leanfix", 'theorem bad_sorry : 1 = 2 := sorryAx (1 = 2) false\n'],
     ];
 
@@ -499,6 +502,30 @@ test("--json output survives a slow pipe reader (no truncation at the 64 KiB pip
     const report = JSON.parse(res.stdout);
     assert.equal(report.fileCount, 400);
     assert.equal(report.findings.filter((f) => f.ruleId === "rule-lean-no-sorry-cheat").length, 400);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("rule-lean-no-unbounded-heartbeats catches maxRecDepth 0 and ignores bounded values or comments", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lean-unbounded-budget-"));
+  try {
+    const badRec = path.join(tmp, "bad_rec.leanfix");
+    fs.writeFileSync(badRec, "set_option maxRecDepth 0 in\ndef f : Nat := 1\n");
+    const badRes = runScan({ rulesDir, targets: [badRec] });
+    assert.ok(
+      badRes.findings.some((f) => f.ruleId === "rule-lean-no-unbounded-heartbeats"),
+      `expected rule-lean-no-unbounded-heartbeats on maxRecDepth 0 (got: ${JSON.stringify(badRes.findings)})`,
+    );
+
+    const okRec = path.join(tmp, "ok_rec.leanfix");
+    fs.writeFileSync(okRec, "set_option maxRecDepth 2000\n-- set_option maxRecDepth 0\ndef f : Nat := 1\n");
+    const okRes = runScan({ rulesDir, targets: [okRec] });
+    assert.equal(
+      okRes.findings.filter((f) => f.ruleId === "rule-lean-no-unbounded-heartbeats").length,
+      0,
+      `bounded/commented maxRecDepth falsely flagged: ${JSON.stringify(okRes.findings)}`,
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
