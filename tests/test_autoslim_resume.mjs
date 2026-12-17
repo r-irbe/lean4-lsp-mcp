@@ -156,7 +156,7 @@ test("real compiler resumes a budgeted group and independently checks the final 
     assert.equal(partial.completed, false);
     assert.equal(partial.provisionalCount, 4, fs.readFileSync(partial.checkpointPath, "utf8"));
     assert.equal(fs.readFileSync(f.file, "utf8"), f.source);
-    const runner = fileURLToPath(new URL("../src/autoslim.ts", import.meta.url));
+    const runner = new URL("../src/autoslim.ts", import.meta.url).href;
     const script = path.join(f.root, "resume.mjs");
     fs.writeFileSync(script, `import {runKernelVerifiedAutoSlim} from ${JSON.stringify(runner)}; console.log(JSON.stringify(await runKernelVerifiedAutoSlim(${JSON.stringify(f.root)},${JSON.stringify(options)})));`);
     const child = spawnSync(process.execPath, ["--experimental-strip-types", script], { encoding: "utf8" });
@@ -205,7 +205,7 @@ test("attempt budget saves resumable progress and never publishes without a fina
 test("a real process exit preserves completed groups and resumes remaining work", async () => {
   const f = fixture();
   try {
-    const runner = fileURLToPath(new URL("../src/autoslim.ts", import.meta.url));
+    const runner = new URL("../src/autoslim.ts", import.meta.url).href;
     const script = path.join(f.root, "interrupt.mjs");
     fs.writeFileSync(script, `import {runKernelVerifiedAutoSlim} from ${JSON.stringify(runner)};\n` +
       `let calls=0; await runKernelVerifiedAutoSlim(${JSON.stringify(f.root)}, {filePath:${JSON.stringify(f.file)}, ` +

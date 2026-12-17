@@ -4,6 +4,25 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runScan } from "../bin/lean-rules.js";
+import { findConfig } from "../bin/lean-architecture.mjs";
+
+test("findConfig stops at a .git repository boundary instead of leaking enclosing configs", () => {
+  const outer = fs.mkdtempSync(path.join(os.tmpdir(), "arch-git-boundary-"));
+  try {
+    fs.writeFileSync(path.join(outer, "lean-project.toml"), '[rules]\nprofile = "kernel"\n');
+    const inner = path.join(outer, "nested-repo");
+    const sub = path.join(inner, "src");
+    fs.mkdirSync(path.join(inner, ".git"), { recursive: true });
+    fs.mkdirSync(sub, { recursive: true });
+    assert.equal(findConfig(sub), null);
+
+    const innerCfg = path.join(inner, "lean-project.toml");
+    fs.writeFileSync(innerCfg, '[rules]\nprofile = "default"\n');
+    assert.equal(findConfig(sub), innerCfg);
+  } finally {
+    fs.rmSync(outer, { recursive: true, force: true });
+  }
+});
 
 test("config-driven tier, monolith and float checks (no comment markers needed)", () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "arch-"));

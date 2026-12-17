@@ -9,7 +9,7 @@ import cp from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { FileWorkerManager, LeanSysrootBridge, McpServer } from "../src/index.ts";
+import { FileWorkerManager, LakeBuildGuard, LeanSysrootBridge, McpServer, resolveLeanAnalyzerBin } from "../src/index.ts";
 import { resolveProjectRoot, planLeanInvocation } from "../src/project_root.ts";
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "lean-environment-"));
@@ -48,6 +48,31 @@ function child() {
 }
 
 try {
+  await test("native analyzer lookup respects Cargo home and explicit overrides", () => {
+    const originalBin = process.env.LEAN_ANALYZER_BIN;
+    const originalCargo = process.env.CARGO_HOME;
+    const cargoHome = path.join(base, "cargo");
+    const filename = process.platform === "win32" ? "lean-analyzer.exe" : "lean-analyzer";
+    const installed = path.join(cargoHome, "bin", filename);
+    fs.mkdirSync(path.dirname(installed), { recursive: true });
+    fs.writeFileSync(installed, "fixture");
+    try {
+      delete process.env.LEAN_ANALYZER_BIN;
+      process.env.CARGO_HOME = cargoHome;
+      if (process.platform === "linux" && process.arch === "x64") {
+        assert.equal(resolveLeanAnalyzerBin(), path.resolve(import.meta.dirname, "../bin", filename));
+      } else {
+        assert.equal(resolveLeanAnalyzerBin(), installed);
+      }
+      assert.equal(resolveLeanAnalyzerBin(installed), installed);
+    } finally {
+      if (originalBin === undefined) delete process.env.LEAN_ANALYZER_BIN;
+      else process.env.LEAN_ANALYZER_BIN = originalBin;
+      if (originalCargo === undefined) delete process.env.CARGO_HOME;
+      else process.env.CARGO_HOME = originalCargo;
+    }
+  });
+
   await test("nested toolchain boundary resolves consistently without an outer Lake environment", () => {
     const outer = project("outer");
     fs.writeFileSync(path.join(outer, "lakefile.toml"), 'name = "outer"\n');
@@ -60,6 +85,47 @@ try {
     assert.equal(workerRoot, resolved.root);
     assert.equal(planLeanInvocation(resolved.root, ["--stdin"]).via, "bare");
     assert.equal(resolveProjectRoot(deep, { LEAN_PROJECT_ROOT: outer }).root, outer);
+  });
+
+  await test("a worker uses analyzer mode for active or unverified global locks", async () => {
+    const root = project("global-build-lock");
+    fs.writeFileSync(path.join(root, "lakefile.toml"), 'name = "lock_fixture"\n');
+    const lockPath = path.join(root, "workspace.lock");
+    const analyzer = path.join(root, "lean-analyzer");
+    fs.writeFileSync(analyzer, "fixture", { mode: 0o755 });
+    const previousAnalyzer = process.env.LEAN_ANALYZER_BIN;
+    process.env.LEAN_ANALYZER_BIN = analyzer;
+    const commands = [];
+    mock.method(LakeBuildGuard, "getGlobalWorkspaceLockPaths", () => [lockPath]);
+    const deadPid = 0x7fffffff;
+    const realKill = process.kill.bind(process);
+    mock.method(process, "kill", (pid, signal) => {
+      if (pid === deadPid && signal === 0) throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+      return realKill(pid, signal);
+    });
+    mock.method(cp, "spawn", (command) => {
+      commands.push(command);
+      return child().value;
+    });
+    syncBuiltinESMExports();
+    try {
+      const workers = manager(root);
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: deadPid }));
+      assert.equal(LakeBuildGuard.inspectGlobalBuildActivity(), undefined);
+      const unlocked = await workers.ensureSession(root);
+      fs.writeFileSync(lockPath, "{");
+      assert.equal(LakeBuildGuard.inspectGlobalBuildActivity()?.isLocked, true);
+      const unknown = await workers.ensureSession(root);
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid }));
+      const locked = await workers.ensureSession(root);
+      assert.notEqual(unknown, unlocked);
+      assert.equal(locked, unknown);
+      assert.deepEqual(commands, ["lake", analyzer]);
+    } finally {
+      if (previousAnalyzer === undefined) delete process.env.LEAN_ANALYZER_BIN;
+      else process.env.LEAN_ANALYZER_BIN = previousAnalyzer;
+      mock.restoreAll(); syncBuiltinESMExports();
+    }
   });
 
   await test("session pin A/B/A and late exit do not reuse or remove another environment", async () => {

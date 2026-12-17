@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
     FileWorkerManager,
     LakeBuildGuard,
@@ -101,10 +101,11 @@ function createMockChildProcess() {
 
         const idleFilePath = path.join(repoRoot, "IdleFile.lean");
         const activeFilePath = path.join(repoRoot, "ActiveFile.lean");
+        const idleFileUri = pathToFileURL(idleFilePath).href;
         const now = Date.now();
 
         mockSession.openFiles.set(idleFilePath, {
-            uri: "file://" + idleFilePath,
+            uri: idleFileUri,
             absPath: idleFilePath,
             version: 1,
             mtimeMs: now - 100000,
@@ -112,7 +113,7 @@ function createMockChildProcess() {
         });
 
         mockSession.openFiles.set(activeFilePath, {
-            uri: "file://" + activeFilePath,
+            uri: pathToFileURL(activeFilePath).href,
             absPath: activeFilePath,
             version: 1,
             mtimeMs: now,
@@ -126,7 +127,7 @@ function createMockChildProcess() {
         assert(!mockSession.openFiles.has(idleFilePath), "Idle file removed from openFiles");
         assert(mockSession.openFiles.has(activeFilePath), "Active file retained in openFiles");
         assert(writtenData.includes("textDocument/didClose"), "didClose notification sent for idle file");
-        assert(writtenData.includes(idleFilePath), "didClose notification target is idle file");
+        assert(writtenData.includes(JSON.stringify(idleFileUri)), "didClose notification target is idle file");
 
         manager.dispose();
     }
