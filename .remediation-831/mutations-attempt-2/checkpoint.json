@@ -1,0 +1,68 @@
+{
+  "status": "exception-stop-no-promotion",
+  "sourceBaseline": {
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/src/index.ts": "7fd5a77f9ffb7af85f33e37696cd351066d34729b6e9063add9e740e85494394",
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/config-resolve.ts": "8bde226c0515f74bb48172172e68fb0b3b3a40867f3a18b434a365fe17a9e519",
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/dispatch/runners/cpp-check.ts": "c23acd5b145e88f09a336b6e8cae85e71eafe34a0c2e99a30eae3aed019d3b4a",
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/src/project_root.ts": "2ec7a55de8d31a71ab60912a11ebbb0847da9a09970a3b099266bb50f91ff1be",
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lean-context.ts": "f931219d6cb546c040aeab3520636e76ef470edfe0cc84da0f196ef6f46e2a0c"
+  },
+  "generatedBaseline": {
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/dist/index.js": "70063e2c83d5651584e4e02940d4645f0e4ad8ebe4f1cca5cb86f247105d2a28",
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/dist/project_root.js": "88d720eab20c808d3c134b11f8d6d9984a3a92ed6e2812c514e0f1b952f69e7b",
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/config-resolve.js": "cc286f2a2290cec8e44f594463dbaeae7a310747dd2e2b72c8e17a854347c182",
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lean-context.js": "3bb19787e8d1f326eba8cde490186c36776dbd69c67b581ac64e0fddfec8b3a0",
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/dispatch/runners/cpp-check.js": "98337bb89c355e2e7470fa8f7d82cf0413e11f1335162212f06df1f1564ccdbd",
+    "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lsp/config.js": "1f84121c5cdb9848a05437bccdbc87ac611bbf254c508a553f7eec7a0672f7c5"
+  },
+  "results": [
+    {
+      "name": "F1-default-admission",
+      "mutatedHashes": {
+        "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/src/index.ts": "17117012ac18d28d3e2ea945456d4b16b6172d93c6e99aae82d476b065241a9d"
+      },
+      "witnesses": [
+        {
+          "repo": "lean-lsp-mcp",
+          "compileExit": 0,
+          "testExit": 1,
+          "exactTest": "wire FFI rejects project executable before any probe without host admission",
+          "testCommand": [
+            "node",
+            "--experimental-strip-types",
+            "--test",
+            "--test-reporter=tap",
+            "tests/test_ffi_admission.mjs"
+          ],
+          "log": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.remediation-831/mutations-attempt-2/F1-default-admission-tests-lean-lsp-mcp.log",
+          "result": "intended-kill"
+        }
+      ]
+    },
+    {
+      "name": "F1-exact-context",
+      "mutatedHashes": {
+        "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/src/index.ts": "23f7d95da1d8c9747f3a79d778bf5b7882b5ab4d55244f729f8815b53a5b2718"
+      },
+      "witnesses": [
+        {
+          "repo": "lean-lsp-mcp",
+          "compileExit": 0,
+          "testExit": 1,
+          "exactTest": "wire FFI uses only exact constructor-admitted context, distinct from exec privilege",
+          "testCommand": [
+            "node",
+            "--experimental-strip-types",
+            "--test",
+            "--test-reporter=tap",
+            "tests/test_ffi_admission.mjs"
+          ],
+          "log": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.remediation-831/mutations-attempt-2/F1-exact-context-tests-lean-lsp-mcp.log",
+          "result": "intended-kill"
+        }
+      ]
+    }
+  ],
+  "activeMutation": "F2-premerge-integrity",
+  "error": "('F2-premerge-integrity', 'survived or wrong failure')"
+}

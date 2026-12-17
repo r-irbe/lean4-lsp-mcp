@@ -1,0 +1,36 @@
+{
+  "status": "exception-stop-no-promotion",
+  "activeMutation": "version-admission",
+  "originalSourceHash": "8f5572cf0f53c55d19ef10f98832d0d7f8b8cc2f86c702e8bf400b051f03fb2a",
+  "mutatedSourceHash": "dba3fd7c0d0d708fdcf4f7d86c84231bb6394a1fe408e594122760a1778ef0ef",
+  "error": "version-admission: missing intended mutation kill: /home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/version-admission-tests.log",
+  "results": [
+    {
+      "name": "nearest-root",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/src/project_root.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "nested toolchain boundary resolves consistently",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/nearest-root-tests.log"
+    },
+    {
+      "name": "session-context-reuse",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/src/index.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "killed",
+      "intendedWitness": "session pin A/B/A and late exit",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/session-context-reuse-tests.log"
+    },
+    {
+      "name": "version-admission",
+      "source": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/pi-lens/clients/lean-context.ts",
+      "compileExit": 0,
+      "testExit": 1,
+      "result": "survived-or-invalid",
+      "intendedWitness": "routes admitted exact Lean context through the owning registry",
+      "transcript": "/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp/.repair-evidence/mutations/version-admission-tests.log"
+    }
+  ]
+}
