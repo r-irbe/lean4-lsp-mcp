@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { McpServer } from "../src/index.ts";
 
 test("file-scoped cone resolves homonymous declarations within their Lake root", async (t) => {
-  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "cone-project-scope-"));
+  const workspace = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "cone-project-scope-"));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   function fixture(project, dependency) {
     const root = path.join(workspace, project);

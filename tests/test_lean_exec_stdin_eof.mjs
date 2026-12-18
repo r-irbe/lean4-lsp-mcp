@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "../src/index.ts";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lean-exec-stdin-eof-"));
+const projectRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lean-exec-stdin-eof-"));
 try {
   fs.writeFileSync(path.join(projectRoot, "lakefile.toml"), 'name = "stdinEofProbe"\n');
   const sourceToolchain = path.join(packageRoot, "lean-toolchain");
@@ -25,7 +25,7 @@ try {
   assert.match(String(result), /Nat\s*:\s*Type/, "stdin must reach EOF and Lean must return before timeout");
   console.log("  - Lean stdin EOF delivery: PASS");
 
-  const bareDir = fs.mkdtempSync(path.join(os.tmpdir(), "lean-exec-timeout-"));
+  const bareDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lean-exec-timeout-"));
   const { execFileSync, spawn } = cp;
   try {
     const explicitBin = path.join(bareDir, "explicit-toolchain", "bin");

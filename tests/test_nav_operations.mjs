@@ -11,7 +11,7 @@ import { McpServer } from "../src/index.ts";
 import { buildNavRequest, boundNavResult, boundCompletionResult, completionIsEmpty, NAV_MAX_ITEMS, NavRefusal } from "../src/navigation.ts";
 import { makeFakeLsp } from "./nav_fake_lsp.mjs";
 
-const base = fs.mkdtempSync(path.join(os.tmpdir(), "nav-ops-"));
+const base = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "nav-ops-"));
 const prevShm = process.env.LEAN_SHM_PATH;
 process.env.LEAN_SHM_PATH = path.join(base, "snap.shm");
 process.env.LEAN_SERVE_DIRECT = "1";

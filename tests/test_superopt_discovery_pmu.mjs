@@ -435,7 +435,7 @@ test("prepareDiscoveryReplay rejects rule injections, unbound vars, digest misma
 });
 
 test("discoverSuperoptRoot, resolveSuperoptRoot, and resolveSuperoptPython enforce safe fail-closed precedence", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-root-test-"));
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "superopt-root-test-"));
   const prevRoot = process.env.LEAN_KERNEL_SUPEROPT_ROOT;
   const prevPy = process.env.LEAN_SUPEROPT_PYTHON;
   const prevPyBin = process.env.PYTHON_BIN;
@@ -568,7 +568,7 @@ test("discoverSuperoptRoot, resolveSuperoptRoot, and resolveSuperoptPython enfor
 });
 
 test("runSuperoptCli handles hermetic mock CLI, structured --json-errors, missing python, and timeouts", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-cli-mock-"));
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "superopt-cli-mock-"));
   try {
     const mockRoot = path.join(tmpDir, "mock-superopt");
     fs.mkdirSync(path.join(mockRoot, "superopt"), { recursive: true });
@@ -724,7 +724,7 @@ test("lean_superopt_replay MCP tool keeps 33 tools, supports discovery.v1 replay
     { type: "integer", minimum: 1, maximum: 64 },
   );
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-mcp-disc-"));
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "superopt-mcp-disc-"));
   try {
     const { compilerPath: fakeLean, write: writeFakeLean } = fakeLeanFixture(
       t, tmpDir, SUPEROPT_REPLAY_LEAN_VERSION, SUPEROPT_DISCOVERY_SYMBOL,
@@ -784,7 +784,7 @@ test("lean_superopt_replay MCP tool keeps 33 tools, supports discovery.v1 replay
 });
 
 test("lean_superopt_replay verifyLean verifies tied_portfolio candidates and reports aggregate failures", async (t) => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-portfolio-mock-"));
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "superopt-portfolio-mock-"));
   try {
     const mockRoot = path.join(tmpDir, "mock-superopt");
     fs.mkdirSync(path.join(mockRoot, "superopt"), { recursive: true });
@@ -984,7 +984,7 @@ const siblingSuperoptRoot = resolveSuperoptRoot();
 test("bench-report-v2 preserves advisory evidence through the actual Superopt MCP adapter", {
   skip: !process.env.LEAN_SUPEROPT_V2_TEST_ROOT,
 }, async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-v2-mcp-"));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "superopt-v2-mcp-"));
   const server = new McpServer(dir);
   const evidence = {
     origin: "import",
@@ -1038,7 +1038,7 @@ test(
   "live lean-kernel-superopt integration via MCP (validate_ir, pmu_calibrate, trace_select, discover, verifyLean)",
   { skip: siblingSuperoptRoot === null ? "sibling lean-kernel-superopt checkout not found" : false },
   async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-live-mcp-"));
+    const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "superopt-live-mcp-"));
     const prevEgglog = process.env.EGGLOG_BIN;
     const prevOptisat = process.env.OPTISAT_BIN;
     try {

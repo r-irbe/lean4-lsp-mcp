@@ -12,7 +12,7 @@ import { PassThrough } from "node:stream";
 import { FileWorkerManager, LakeBuildGuard, LeanSysrootBridge, McpServer, resolveLeanAnalyzerBin } from "../src/index.ts";
 import { resolveProjectRoot, planLeanInvocation } from "../src/project_root.ts";
 
-const base = fs.mkdtempSync(path.join(os.tmpdir(), "lean-environment-"));
+const base = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lean-environment-"));
 const previousEnv = { ...process.env };
 process.env.LEAN_SHM_PATH = path.join(base, "snapshots.shm");
 process.env.LEAN_SERVE_DIRECT = "1";

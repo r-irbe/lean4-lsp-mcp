@@ -34,7 +34,7 @@ import { isWholeTheoremProof, isSafeProofReplacement } from "../src/lean_source.
 import { parseAutoSlimCliArgs } from "../bin/lean-autoslim.js";
 
 function safetyFixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-safety-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "autoslim-safety-"));
   fs.writeFileSync(path.join(root, "lakefile.toml"), 'name = "demo"\n');
   const file = path.join(root, "Sample.lean");
   const source = [
@@ -248,7 +248,7 @@ test("autoslim receipts bind accepted proof edits to source hashes, signatures a
 test("CLI and MCP accept a deduplicated batch and report per-file failures", async () => {
   const opts = parseAutoSlimCliArgs(["One.lean", "Two.lean", "--apply"]);
   assert.deepEqual(opts.filePaths, ["One.lean", "Two.lean"]);
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-batch-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "autoslim-batch-"));
   fs.writeFileSync(path.join(root, "lakefile.toml"), 'name = "demo"\n');
   fs.writeFileSync(path.join(root, "One.lean"), "theorem one : True := by trivial\n");
   const server = new McpServer(root);
@@ -304,7 +304,7 @@ test("UTF-16 LSP range offsets slice multi-line proofs with Unicode math symbols
     "",
   ].join("\n");
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-utf16-"));
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "autoslim-utf16-"));
   try {
     const filePath = path.join(tmpDir, "Demo.lean");
     fs.writeFileSync(filePath, src, "utf-8");
@@ -335,7 +335,7 @@ test("buildCandidateTacticList respects allowCustomAltProof and preserves core/M
 });
 
 test("detectAltProofAvailability recognizes the core-only AltProof module", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-altproof-core-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "autoslim-altproof-core-"));
   try {
     assert.deepEqual(detectAltProofAvailability("import AltProof.Core\n", root), {
       importedInFile: true, availableModule: "AltProof.Core",
@@ -358,7 +358,7 @@ test("detectAltProofAvailability recognizes the core-only AltProof module", () =
 });
 
 test("runKernelVerifiedAutoSlim cascades past rejected tactics, accumulates multiple edits, and honors dryRun vs apply", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-cascade-"));
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "autoslim-cascade-"));
   try {
     fs.writeFileSync(path.join(tmpDir, "lakefile.toml"), 'name = "demo"\n', "utf-8");
     fs.mkdirSync(path.join(tmpDir, "MyProject"), { recursive: true });
@@ -475,7 +475,7 @@ test("McpServer registers lean_autoslim + lean_metrics(action='autoslim') and CL
   assert.equal(parsedCli.maxCandidates, 12);
   assert.equal(parsedCli.format, "markdown");
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-mcp-"));
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "autoslim-mcp-"));
   try {
     fs.writeFileSync(path.join(tmpDir, "lakefile.toml"), 'name = "demo"\n', "utf-8");
     const cleanLean = path.join(tmpDir, "Clean.lean");
@@ -551,7 +551,7 @@ test("noGrind and --config filter grind tactics, forward --config to analyzer, a
     ["by ring_nf", "by simp"],
   );
 
-  const borderRoot = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-fin-border-"));
+  const borderRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "autoslim-fin-border-"));
   try {
     fs.mkdirSync(path.join(borderRoot, "DemoPkg"), { recursive: true });
     fs.writeFileSync(

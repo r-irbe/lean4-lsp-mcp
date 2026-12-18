@@ -276,7 +276,7 @@ test("prepareSuperoptReplay rejects malformed proposals, operands, and IR eviden
 
 test("lean_superopt_replay MCP tool enforces Lean 4.33.1 context and verifies kernel axiom output", async (t) => {
   assert.ok(TOOL_DEFINITIONS.some((t) => t.name === "lean_superopt_replay"));
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superopt-replay-mcp-"));
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "superopt-replay-mcp-"));
   try {
     const proposal = makeSquareProposal("3", "pow_to_mul");
 

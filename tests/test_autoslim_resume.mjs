@@ -29,7 +29,7 @@ test("inconclusive verifier evidence stays pending and never publishes a subset"
 });
 
 test("checkpoint refuses symlink ancestors and recovers an unfinished UTF-8 tail", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-journal-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "autoslim-journal-"));
   try {
     const id = contentHash("identity");
     fs.mkdirSync(path.join(root,"real")); fs.symlinkSync(path.join(root,"real"),path.join(root,"alias"));
@@ -45,7 +45,7 @@ test("checkpoint refuses symlink ancestors and recovers an unfinished UTF-8 tail
 });
 
 test("successful group decisions survive interruption before individual receipts", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-group-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "autoslim-group-"));
   const journal = new AutoSlimJournal(root,contentHash("group-identity"));
   let calls=0;
   journal.accept = () => { throw new Error("interrupt before individual receipt"); };
@@ -75,7 +75,7 @@ test("external LEAN_PATH and symlinked compiled dependencies invalidate checkpoi
   const before = process.env.LEAN_PATH;
   try {
     for (const kind of ["environment", "symlink"]) {
-      const f=fixture(); const external=fs.mkdtempSync(path.join(os.tmpdir(),"autoslim-external-"));
+      const f=fixture(); const external=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),"autoslim-external-"));
       const artifact=path.join(external,"External.olean"); fs.writeFileSync(artifact,"old compiled dependency");
       try {
         if(kind==="environment") process.env.LEAN_PATH=external;
@@ -132,7 +132,7 @@ test("CLI emits an incomplete single-file receipt and exits nonzero at zero budg
 });
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "autoslim-resume-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "autoslim-resume-"));
   fs.writeFileSync(path.join(root, "lakefile.toml"), 'name = "demo"\n');
   const file = path.join(root, "Sample.lean");
   const source = ["first", "second", "third", "fourth"].map(name =>
@@ -350,7 +350,7 @@ test("ranking history refuses nonregular streams without blocking", {skip:proces
 
 
 test("ranking observations exclude group, final, cache and inconclusive evidence", async () => {
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),"ranking-observations-"));
+  const root=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),"ranking-observations-"));
   const proposals=[{id:"a",tactics:["by grind"]},{id:"b",tactics:["by grind"]}];
   const render=choices=>JSON.stringify([...choices]);
   try {
