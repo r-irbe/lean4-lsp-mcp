@@ -4198,7 +4198,6 @@ export class FileWorkerManager {
       const r = this.projectRootResolution;
       lines.push(`projectRoot source: ${r.source}${r.marker ? ` (marker ${r.marker})` : ""}`);
     }
-    const invocation = planLeanInvocation(this.projectRoot, ["--stdin"], this.leanContext);
     lines.push(`mcp gitSha: ${gitSha}`);
     lines.push(`wasm artifact: ${wasmMeta.sizeBytes} bytes (sha256:${wasmMeta.sha256.slice(0, 16)})`);
     lines.push(`toolchain: ${toolchain}`);
@@ -4214,8 +4213,8 @@ export class FileWorkerManager {
     }
     lines.push(`attach mode: ${useDirect ? "direct (LEAN_SERVE_DIRECT=1)" : "broker (lean-serve-broker singleton)"}`);
     lines.push(`sessions: ${this.sessions.size}`);
-    let openFiles = 0;
-    let totalRssKb = 0;
+    openFiles = 0;
+    totalRssKb = 0;
     for (const [root, session] of this.sessions) {
       openFiles += session.openFiles.size;
       const rss = this.getProcessRssKb(session.child.pid);
@@ -5886,17 +5885,6 @@ export class McpServer {
     return this.leanContext;
   }
 
-  /** Inspection cannot grant the executable-selection privilege of lean_exec. */
-  private resolveFfiContext(value: unknown): LeanContext | undefined {
-    if (value === undefined) return this.leanContext;
-    if (!this.leanContext) throw new Error("environment_unavailable: FFI executable context requires trusted host constructor admission before any probe");
-    const context = validateLeanContext(value);
-    if (JSON.stringify(context) !== JSON.stringify(this.leanContext)) {
-      throw new Error("environment_unavailable: FFI context does not match trusted host admission");
-    }
-    return this.leanContext;
-  }
-
   /** Root provenance travels with the file worker, which serves the status verb. */
   public setProjectRootResolution(resolution: ProjectRootResolution): void {
     this.lakeManager.setProjectRootResolution(resolution);
@@ -6247,10 +6235,9 @@ export class McpServer {
           // unanswered.
           let contentText: string;
           try {
-            contentText = toolName === "lean_exec" || toolName === "lean_run_code"
-              ? await this.executeLeanCodeTool(toolArgs)
-              : await this.executeTool(toolName, toolArgs);
+            contentText = await this.executeTool(toolName, toolArgs);
           } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
             return {
               jsonrpc: "2.0",
               id,
@@ -6258,7 +6245,7 @@ export class McpServer {
                 content: [
                   {
                     type: "text",
-                    text: `Tool error: ${err instanceof Error ? err.message : String(err)}`,
+                    text: err instanceof LeanExecutionFailure ? msg : `Tool error: ${msg}`,
                   },
                 ],
                 isError: true,
@@ -6555,7 +6542,15 @@ export class McpServer {
       case "lean_run_code": {
         const code = args.code;
         if (!code) throw new Error("Missing required argument: 'code'");
-        return this.runLeanStdin(code, args.context === undefined ? this.leanContext : validateLeanContext(args.context));
+        const context = args.context === undefined ? this.leanContext : validateLeanContext(args.context);
+        try {
+          return await this.runLeanStdin(code, context, args.timeoutMs);
+        } catch (error) {
+          if (error instanceof LeanExecutionFailure && !/\btimeout_expired\b/.test(error.message)) {
+            return error.message;
+          }
+          throw error;
+        }
       }
 
       case "lean_axiom_closure": {
@@ -6577,7 +6572,7 @@ export class McpServer {
         }
         const code = (module ? `import ${module}\n\n` : "") + `#print axioms ${symbol}\n`;
         try {
-          const out = await this.runLeanStdin(code, this.leanContext);
+          const out = await this.runLeanStdin(code, this.leanContext, args.timeoutMs, 300000);
           return out.trim() || `${symbol}: no axiom output (is the symbol in scope? pass the declaring module via 'module')`;
         } catch (error) {
           if (error instanceof LeanExecutionFailure) return error.message;
@@ -9362,27 +9357,6 @@ export class McpServer {
    * modules resolve; the failure text carries a [hint] when the error is an
    * environment error (`unknown module prefix`, `unknown package`).
    */
-  private runLeanStdin(code: string, context: LeanContext | undefined = this.leanContext): string {
-    const invocation = planLeanInvocation(this.projectRoot, ["--stdin"], context);
-    const unavailable = leanContextUnavailable(invocation);
-    if (unavailable) return unavailable;
-    try {
-      const out = execFileSync(invocation.command, invocation.args, {
-        input: code,
-        cwd: invocation.cwd,
-        env: leanInvocationEnv(invocation),
-        maxBuffer: 1024 * 1024,
-        encoding: "utf-8",
-        stdio: ["pipe", "pipe", "pipe"],
-        timeout: 15000,
-      });
-      return out.trim() || "No output";
-    } catch (err: any) {
-      const combined = `${err.stdout || ""}${err.stderr || ""}` || String(err.message || err);
-      return `Error: ${err.message || String(err)}\nOutput: ${err.stdout || ""}\nError Output: ${err.stderr || ""}${explainLeanFailure(combined, invocation)}`;
-    }
-  }
-  
   private async runLeanStdin(
     code: string,
     context: LeanContext | undefined = this.leanContext,

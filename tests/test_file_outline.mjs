@@ -114,7 +114,7 @@ test("bounded results report the pre-truncation declaration count", () => {
 });
 
 test("McpServer dispatch falls back to a source outline when LSP is unavailable", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lean-outline-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lean-outline-"));
   fs.writeFileSync(path.join(root, "A.lean"), SAMPLE);
   const server = new McpServer(root);
   const manager = server.getLakeManager();

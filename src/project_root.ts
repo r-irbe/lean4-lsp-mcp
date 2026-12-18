@@ -205,7 +205,8 @@ export function resolveElanShim(compilerPath: string, targetVersion: string): st
     const direct = path.join(toolchains, `leanprover--lean4---v${targetVersion}`, "bin", path.basename(abs));
     if (fs.lstatSync(direct).isSymbolicLink()) return undefined;
     const real = fs.realpathSync(direct);
-    return real === path.resolve(direct) && real.startsWith(fs.realpathSync(toolchains) + path.sep) ? real : undefined;
+    const realParent = fs.realpathSync(path.dirname(direct));
+    return real === path.join(realParent, path.basename(direct)) && real.startsWith(fs.realpathSync(toolchains) + path.sep) ? real : undefined;
   } catch {
     return undefined;
   }
@@ -257,88 +258,8 @@ export function validateLeanContext(value: unknown): LeanContext {
     if (!fs.statSync(requested).isFile()) return fail("compilerPath is not a file");
     fs.accessSync(requested, fs.constants.X_OK);
     const compilerPath = fs.realpathSync(requested);
-    if (compilerPath !== path.resolve(requested)) return fail("compiler symlink paths unsupported; admit a direct installed lean binary without argv0-dependent indirection");
-    const moduleRoots = record.moduleRoots.map((root: string) => {
-      if (!fs.statSync(root).isDirectory()) return fail("module root is not a directory");
-      const resolved = fs.realpathSync(root);
-      if (resolved.includes(path.delimiter)) return fail("canonical module root contains a search-path delimiter");
-      return resolved;
-    });
-    return Object.freeze({
-      compilerPath,
-      targetVersion: record.targetVersion,
-      moduleRoots: Object.freeze(moduleRoots),
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("Invalid Lean context:")) throw error;
-    return fail("compiler or module root is unavailable; admit existing installed paths");
-  }
-}
-
-/** Worker identity includes the pin's contents, not just its directory/name. */
-export function leanEnvironmentFingerprint(
-  root: string,
-  command: string,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv = process.env,
-  context?: LeanContext
-): string {
-  const pin = walkUp(root, TOOLCHAIN_MARKERS);
-  let toolchain = "";
-  try { toolchain = pin ? fs.readFileSync(path.join(pin.dir, pin.marker), "utf8") : ""; }
-  catch { toolchain = "unreadable"; }
-  return createHash("sha256").update(JSON.stringify({
-    root: path.resolve(root), command, args, pin: pin?.dir, toolchain, context,
-    compiler: context ? fs.statSync(context.compilerPath, { bigint: true }).mtimeNs.toString() : undefined,
-    // Implicit invocations still depend on these inherited selection inputs.
-    path: context ? undefined : env.PATH,
-    elan: context ? undefined : env.ELAN_TOOLCHAIN,
-    modules: context ? context.moduleRoots : env.LEAN_PATH,
-  })).digest("hex");
-}
-
-/** Explicit host/exec-caller admission, never loaded implicitly from a project. */
-export interface LeanContext {
-  readonly compilerPath: string;
-  readonly targetVersion: string;
-  readonly moduleRoots: readonly string[];
-}
-
-export const LEAN_CONTEXT_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    compilerPath: { type: "string", description: "Trusted absolute path to an installed lean executable" },
-    targetVersion: { type: "string", description: "Exact Lean version, e.g. 4.35.0 or 4.36.0-rc1" },
-    moduleRoots: { type: "array", maxItems: 32, items: { type: "string" }, description: "Explicitly admitted absolute module directories; replaces inherited LEAN_PATH" },
-  },
-  required: ["compilerPath", "targetVersion", "moduleRoots"],
-} as const;
-
-export function validateLeanContext(value: unknown): LeanContext {
-  const fail = (reason: string): never => { throw new Error(`Invalid Lean context: ${reason}`); };
-  if (!value || typeof value !== "object" || Array.isArray(value)) return fail("expected an object");
-  const record = value as Record<string, unknown>;
-  if (Object.keys(record).some((key) => !["compilerPath", "targetVersion", "moduleRoots"].includes(key))) {
-    return fail("only compilerPath, targetVersion and moduleRoots are admitted");
-  }
-  const absolutePath = (input: unknown): input is string =>
-    typeof input === "string" && input.length <= 4096 && !/[\0\r\n]/.test(input) && path.isAbsolute(input);
-  if (!absolutePath(record.compilerPath) || !/^lean(?:\.exe)?$/i.test(path.basename(record.compilerPath))) {
-    return fail("compilerPath must name an absolute lean executable");
-  }
-  if (typeof record.targetVersion !== "string" || !/^4\.\d+\.\d+(?:-[a-z]+\d+)?$/.test(record.targetVersion) || record.targetVersion.length > 64) {
-    return fail("targetVersion must be an exact Lean 4 version");
-  }
-  if (!Array.isArray(record.moduleRoots) || record.moduleRoots.length > 32 ||
-      record.moduleRoots.some((root) => !absolutePath(root) || root.includes(path.delimiter))) {
-    return fail("moduleRoots must be at most 32 absolute search-path-safe directories");
-  }
-  try {
-    if (!fs.statSync(record.compilerPath).isFile()) return fail("compilerPath is not a file");
-    fs.accessSync(record.compilerPath, fs.constants.X_OK);
-    const compilerPath = fs.realpathSync(record.compilerPath);
-    if (compilerPath !== path.resolve(record.compilerPath)) return fail("compiler symlink paths unsupported; admit a direct installed lean binary without argv0-dependent indirection");
+    const realParent = fs.realpathSync(path.dirname(requested));
+    if (compilerPath !== path.join(realParent, path.basename(requested))) return fail("compiler symlink paths unsupported; admit a direct installed lean binary without argv0-dependent indirection");
     const moduleRoots = record.moduleRoots.map((root: string) => {
       if (!fs.statSync(root).isDirectory()) return fail("module root is not a directory");
       const resolved = fs.realpathSync(root);

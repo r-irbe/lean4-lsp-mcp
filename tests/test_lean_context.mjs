@@ -12,7 +12,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { McpServer, TOOL_DEFINITIONS } from "../src/index.ts";
 import { planLeanInvocation } from "../src/project_root.ts";
 
-const base = fs.mkdtempSync(path.join(os.tmpdir(), "lean-context-"));
+const base = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lean-context-"));
 const before = { ...process.env };
 process.env.LEAN_SHM_PATH = path.join(base, "snapshots.shm");
 process.env.LEAN_PATH = path.join(base, "foreign-global-root");

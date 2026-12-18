@@ -13,7 +13,7 @@ import {
   leanEnvironmentFingerprint,
 } from "../src/project_root.ts";
 
-const base = fs.mkdtempSync(path.join(os.tmpdir(), "ilean-confine-"));
+const base = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "ilean-confine-"));
 const writeIlean = (dir, module, sym) => {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, module + ".ilean"),
