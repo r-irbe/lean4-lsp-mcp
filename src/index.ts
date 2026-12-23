@@ -48,7 +48,7 @@ import {
 } from "./navigation.ts";
 import { runKernelCensus } from "./kernel_census.ts";
 import { buildLeanFileOutline } from "./outline.ts";
-import { runLakeBuild } from "./build.ts";
+import { acquireBuildLock, runLakeBuild, waitForHostMemory } from "./build.ts";
 import {
   dedupeCodeActions,
   extractGoalText,
@@ -4015,7 +4015,7 @@ export class FileWorkerManager {
    * sees the refreshed .olean/.ilean artifacts.
    */
   public async buildProject(
-    options: { clean?: boolean; fetchCache?: boolean; timeoutMs?: number },
+    options: { clean?: boolean; fetchCache?: boolean; timeoutMs?: number; waitMs?: number; memFloorGb?: number },
     deps?: {
       guard?: () => BuildLockStatus;
       run?: typeof runLakeBuild;
@@ -4031,13 +4031,46 @@ export class FileWorkerManager {
         ...(guard.pid ? { pid: guard.pid } : {}),
       }, null, 2);
     }
+    if (!deps?.run) {
+      const mem = await waitForHostMemory({
+        memFloorGb: options.memFloorGb,
+        waitMs: options.waitMs,
+      });
+      if (!mem.admitted) {
+        return JSON.stringify({
+          status: "memory_pressure",
+          buildRoot: leanRoot,
+          reason: mem.reason,
+          memAvailableGb: Number(mem.memAvailableGb.toFixed(2)),
+          reservedRamGb: Number(mem.reservedRamGb.toFixed(2)),
+          waitedMs: mem.waitedMs,
+        }, null, 2);
+      }
+    }
+    let lockHandle: ReturnType<typeof acquireBuildLock> | undefined;
+    if (!deps?.guard && !deps?.run) {
+      try {
+        lockHandle = acquireBuildLock(leanRoot);
+      } catch (err) {
+        return JSON.stringify({
+          status: "busy",
+          buildRoot: leanRoot,
+          reason: err instanceof Error ? err.message : String(err),
+        }, null, 2);
+      }
+    }
     const run = deps?.run ?? runLakeBuild;
-    const result = await run({
-      cwd: leanRoot,
-      clean: options.clean === true,
-      fetchCache: options.fetchCache === true,
-      timeoutMs: options.timeoutMs,
-    });
+    let result: Awaited<ReturnType<typeof runLakeBuild>>;
+    try {
+      result = await run({
+        cwd: leanRoot,
+        clean: options.clean === true,
+        fetchCache: options.fetchCache === true,
+        timeoutMs: options.timeoutMs,
+      });
+    } finally {
+      lockHandle?.release();
+    }
     if (result.exitCode === 0 && !result.timedOut) {
       this.disposeSession(leanRoot);
     }

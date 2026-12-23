@@ -373,14 +373,21 @@ interface WorkerSlot {
  * LRU routing: prefers idle workers whose warmed import header matches `headerHash`,
  * otherwise allocates an empty slot or evicts the least-recently-used idle worker.
  */
+export interface KiminaBatchWorkerPoolOptions {
+  /** Optional host-resource admission hook invoked before starting each batch item. */
+  admitSlot?: () => Promise<(() => void) | void> | (() => void) | void;
+}
+
 export class KiminaBatchWorkerPool {
   private readonly slots: WorkerSlot[];
   private readonly defaultTimeoutMs: number;
+  private readonly admitSlot?: KiminaBatchWorkerPoolOptions["admitSlot"];
   private seq = 0;
 
-  constructor(maxWorkers = 4, defaultTimeoutMs = 30_000) {
+  constructor(maxWorkers = 4, defaultTimeoutMs = 30_000, options: KiminaBatchWorkerPoolOptions = {}) {
     const count = Math.max(1, Math.floor(maxWorkers));
     this.defaultTimeoutMs = Math.max(100, defaultTimeoutMs);
+    this.admitSlot = options.admitSlot;
     this.slots = Array.from({ length: count }, (_, id) => ({
       id,
       busy: false,
@@ -463,7 +470,12 @@ export class KiminaBatchWorkerPool {
       }
 
       const t0 = Date.now();
+      let releaseAdmission: (() => void) | undefined;
       try {
+        if (this.admitSlot) {
+          const maybeRelease = await this.admitSlot();
+          if (typeof maybeRelease === "function") releaseAdmission = maybeRelease;
+        }
         const res = await verifier({
           workerId: lease.slot.id,
           header: split.header,
@@ -492,6 +504,7 @@ export class KiminaBatchWorkerPool {
           diagnostics: [err instanceof Error ? err.message : String(err)],
         };
       } finally {
+        releaseAdmission?.();
         activeConcurrency--;
         lease.slot.busy = false;
         notifyWaiter();
