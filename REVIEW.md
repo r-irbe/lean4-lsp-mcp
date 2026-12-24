@@ -13,7 +13,7 @@ Make compiler identity, admitted module roots, session identity and generated-C 
 | C1: pi-lens producer | experimental typed `lsp.serverOverrides.lean.leanContext` admitted by existing registry/source-trust owner; registered Lean spawn consumes it | real config discovery/schema/provenance/registry, process/launcher boundary doubles | No markerless LSP admission; no analyzer/lock bypass; no live config reload |
 | C2: generated C | existing CPP runner consumes same admitted registry context; exact compiler prefix/header; target-only `-I`/`/I`; absent/invalid context is actionable unavailable | actual runner A/B/A include argv, source error, missing context/version/header, MSVC and ordinary C cases; real synthetic ledger sink assertion | No global includes, generated compile database, leanc build or native ABI certification |
 
-A supplied markerless standalone module root is admitted explicitly. No directory name guesses a compiler target; no global LEAN_PATH is appended. Installed target versions 4.35.0 and 4.36.0-rc1 are represented by process-boundary fixtures, **not executed**. Source diagnostics remain findings under matching context. No network, install, defaults/pins, secret-bearing config copy, canonical source write or tacit-mui fallback.
+A supplied markerless standalone module root is admitted explicitly. No directory name guesses a compiler target; no global LEAN_PATH is appended. Installed target versions 4.35.0 and 4.36.0-rc1 are represented by process-boundary fixtures, **not executed**. Source diagnostics remain findings under matching context. No network, install, defaults/pins, secret-bearing config copy, canonical source write or <client-repo> fallback.
 
 ## Source and original-checkout identity
 

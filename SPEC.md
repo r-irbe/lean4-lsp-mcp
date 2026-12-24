@@ -5,7 +5,7 @@ Status: isolated prototype implementation complete; independent review required,
 ## Authority and immutable inputs
 
 - Sole writer: this worker, sequentially across the two detached worktrees.
-- MCP worktree: `/home/radu/code/sair-upstream-lab/2026-11-02-repairs/lean-lsp-mcp`, base `77c3844ca96f0f740729465c8ac39412b2edfced`.
+- MCP worktree: `<worktree>`, base `77c3844ca96f0f740729465c8ac39412b2edfced`.
 - pi-lens worktree: sibling `pi-lens`, base `48a4240df5da9e3de4e74e4a1ce0d4d2ba7633dc`.
 - Canonical checkouts are read-only. No staging, commits, pushing, installs, network, defaults or toolchain pins changed. Dependencies, if linked, are read-only inputs.
 - Canonical MCP has an unrelated 101-line `src/index.ts` handbook patch. It does not intersect environment seams; do not inherit it. Its separately recorded binary-diff SHA-256 is `b8f7f93b9639647dcbb6aa71661e819e6a29bbc957b5ae9720870ac0a94f3cdd`.

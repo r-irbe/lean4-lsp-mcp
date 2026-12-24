@@ -12,3 +12,6 @@ loom_proving_state.db*
 *.kz
 *.kuzu
 *.kuzu.xz
+.cache/
+.remediation-831/
+.repair-evidence/
