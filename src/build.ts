@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 
 export interface LakeBuildResult {
@@ -37,6 +38,51 @@ const DEFAULT_GATE_DIR =
     ? "/dev/shm/host_resource_gate"
     : undefined;
 
+function parseOptionalNonNegEnv(name: string): number | undefined {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim().length === 0) return undefined;
+  const parsed = Number(raw.trim());
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+function resolveGateDir(explicit?: string): string | undefined {
+  for (const candidate of [
+    explicit,
+    process.env.HOST_RESOURCE_GATE_DIR,
+    process.env.PI_FLEET_RESOURCE_GATE_DIR,
+  ]) {
+    if (candidate !== undefined && candidate.trim().length > 0) {
+      return path.resolve(candidate.trim());
+    }
+  }
+  return DEFAULT_GATE_DIR;
+}
+
+function readProcessStartTime(pid: number): string | undefined {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const end = stat.lastIndexOf(")");
+    if (end === -1) return undefined;
+    const fields = stat.slice(end + 2).split(" ");
+    return fields[19] || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isLocalPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid < 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: unknown) {
+    const code = typeof err === "object" && err !== null && "code" in err
+      ? (err as { code?: unknown }).code
+      : undefined;
+    return code === "EPERM";
+  }
+}
+
 function readReservedRamGb(gateDir?: string): { reservedRamGb: number; pressure: boolean } {
   if (!gateDir) return { reservedRamGb: 0, pressure: false };
   let pressure = false;
@@ -54,17 +100,43 @@ function readReservedRamGb(gateDir?: string): { reservedRamGb: number; pressure:
     return { reservedRamGb: 0, pressure };
   }
   const now = Date.now();
+  const hostname = os.hostname();
   let reservedRamGb = 0;
   for (const entry of entries) {
     if (!entry.endsWith(".json")) continue;
     try {
       const rec = JSON.parse(fs.readFileSync(path.join(leasesDir, entry), "utf8")) as {
         schema?: unknown;
+        acquiredAtMs?: unknown;
+        durationMs?: unknown;
         expiresAtMs?: unknown;
+        pid?: unknown;
+        startTime?: unknown;
+        host?: unknown;
         cost?: { ramGb?: unknown };
       };
       if (rec.schema !== "host-resource-lease/1") continue;
-      if (typeof rec.expiresAtMs === "number" && now >= rec.expiresAtMs) continue;
+      const effectiveExpiry =
+        typeof rec.expiresAtMs === "number" && Number.isFinite(rec.expiresAtMs)
+          ? rec.expiresAtMs
+          : typeof rec.acquiredAtMs === "number" &&
+              Number.isFinite(rec.acquiredAtMs) &&
+              typeof rec.durationMs === "number" &&
+              Number.isFinite(rec.durationMs) &&
+              rec.durationMs > 0
+            ? rec.acquiredAtMs + rec.durationMs
+            : undefined;
+      if (effectiveExpiry === undefined || now >= effectiveExpiry) continue;
+      if (
+        typeof rec.pid === "number" &&
+        (!rec.host || rec.host === hostname)
+      ) {
+        if (!isLocalPidAlive(rec.pid)) continue;
+        if (typeof rec.startTime === "string" && rec.startTime.length > 0) {
+          const liveStart = readProcessStartTime(rec.pid);
+          if (liveStart !== undefined && liveStart !== rec.startTime) continue;
+        }
+      }
       if (typeof rec.cost?.ramGb === "number" && Number.isFinite(rec.cost.ramGb) && rec.cost.ramGb > 0) {
         reservedRamGb += rec.cost.ramGb;
       }
@@ -95,19 +167,13 @@ export function readHostMemoryStatus(options?: {
   gateDir?: string;
   readAvailGb?: () => number;
 }): HostMemoryStatus {
-  const envFloorRaw = process.env.HOST_RESOURCE_MEM_FLOOR_GB;
-  const envFloor = envFloorRaw !== undefined ? Number(envFloorRaw) : undefined;
-  const memFloorGb = options?.memFloorGb ?? (envFloor !== undefined && Number.isFinite(envFloor) && envFloor >= 0 ? envFloor : undefined);
-  const envResumeRaw = process.env.HOST_RESOURCE_MEM_RESUME_GB;
-  const envResume = envResumeRaw !== undefined ? Number(envResumeRaw) : undefined;
+  const memFloorGb = options?.memFloorGb ?? parseOptionalNonNegEnv("HOST_RESOURCE_MEM_FLOOR_GB");
+  const rawResume = options?.memResumeGb ?? parseOptionalNonNegEnv("HOST_RESOURCE_MEM_RESUME_GB");
   const memResumeGb =
-    options?.memResumeGb ??
-    (envResume !== undefined && Number.isFinite(envResume) && envResume >= 0
-      ? envResume
-      : memFloorGb !== undefined
-        ? memFloorGb
-        : undefined);
-  const gateDir = options?.gateDir ?? process.env.HOST_RESOURCE_GATE_DIR ?? DEFAULT_GATE_DIR;
+    memFloorGb !== undefined
+      ? Math.max(memFloorGb, rawResume ?? memFloorGb)
+      : rawResume;
+  const gateDir = resolveGateDir(options?.gateDir);
   const memAvailableGb = (options?.readAvailGb ?? readAvailableMemoryGb)();
   const { reservedRamGb, pressure } = readReservedRamGb(gateDir);
   const effectiveFreeGb = memAvailableGb - reservedRamGb;
@@ -122,7 +188,7 @@ export function readHostMemoryStatus(options?: {
       effectiveFreeGb,
       memFloorGb,
       memResumeGb,
-      pressure: true,
+      pressure,
       admitted: false,
       waitedMs: 0,
       reason: `effective free ${effectiveFreeGb.toFixed(1)} GiB < ${pressure ? "resume" : "floor"} ${threshold} GiB (avail=${memAvailableGb.toFixed(1)}, reserved=${reservedRamGb.toFixed(1)})`,
@@ -134,7 +200,7 @@ export function readHostMemoryStatus(options?: {
     effectiveFreeGb,
     memFloorGb,
     memResumeGb,
-    pressure: false,
+    pressure,
     admitted: true,
     waitedMs: 0,
   };
@@ -149,12 +215,12 @@ export async function waitForHostMemory(options?: {
   readAvailGb?: () => number;
 }): Promise<HostMemoryStatus> {
   const start = Date.now();
-  const waitMs = options?.waitMs ?? Math.max(0, Number(process.env.LEAN_BUILD_WAIT_MS ?? 0) || 0);
+  const waitMs = options?.waitMs ?? Math.max(0, parseOptionalNonNegEnv("LEAN_BUILD_WAIT_MS") ?? 0);
   const pollMs = Math.max(25, options?.pollIntervalMs ?? 500);
   for (;;) {
     const status = readHostMemoryStatus(options);
     const waitedMs = Math.max(0, Date.now() - start);
-    if (status.admitted || waitMs <= 0 || waitedMs >= waitMs) {
+    if (status.admitted || (waitMs >= 0 && waitedMs >= waitMs)) {
       return { ...status, waitedMs };
     }
     await new Promise<void>((resolve) => {
@@ -164,14 +230,63 @@ export async function waitForHostMemory(options?: {
   }
 }
 
+function isLockFileStale(lockPath: string, nowMs: number): boolean {
+  let rawText: string;
+  try {
+    rawText = fs.readFileSync(lockPath, "utf8");
+  } catch {
+    return false;
+  }
+  try {
+    const raw = JSON.parse(rawText) as {
+      pid?: unknown;
+      acquiredAt?: unknown;
+      ttlMs?: unknown;
+      startTime?: unknown;
+    };
+    const pid = Number(raw.pid);
+    if (!Number.isInteger(pid) || pid < 1) return true;
+    if (
+      typeof raw.acquiredAt === "number" &&
+      typeof raw.ttlMs === "number" &&
+      nowMs - raw.acquiredAt > raw.ttlMs
+    ) {
+      return true;
+    }
+    if (!isLocalPidAlive(pid)) return true;
+    if (typeof raw.startTime === "string" && raw.startTime.length > 0) {
+      const liveStart = readProcessStartTime(pid);
+      if (liveStart !== undefined && liveStart !== raw.startTime) return true;
+    }
+    return false;
+  } catch {
+    // Grace age guards against racing a contender mid-write.
+    try {
+      return Date.now() - fs.statSync(lockPath).mtimeMs > 5_000;
+    } catch {
+      return false;
+    }
+  }
+}
+
 /** Acquire local and (on Linux) global workspace build lockfiles for the duration of a build. */
-export function acquireBuildLock(leanRoot: string, options?: { lane?: string; globalLockPath?: string }): BuildLockHandle {
-  const acquired: string[] = [];
+export function acquireBuildLock(
+  leanRoot: string,
+  options?: { lane?: string; globalLockPath?: string; ttlMs?: number },
+): BuildLockHandle {
+  const acquired: Array<{ lockPath: string; lockId: string }> = [];
+  const lockId = randomUUID();
+  const acquiredAt = Date.now();
+  const ttlMs = options?.ttlMs ?? 30 * 60 * 1000;
   const meta = JSON.stringify({
+    lockId,
     pid: process.pid,
+    startTime: readProcessStartTime(process.pid),
     lane: options?.lane ?? "lean4-lsp-mcp:lean_build",
     target: leanRoot,
-    timestamp: new Date().toISOString(),
+    acquiredAt,
+    ttlMs,
+    timestamp: new Date(acquiredAt).toISOString(),
   });
   const targets: string[] = [path.join(leanRoot, ".lake", "build", ".lake.lock")];
   const globalPath =
@@ -182,10 +297,15 @@ export function acquireBuildLock(leanRoot: string, options?: { lane?: string; gl
   if (globalPath) targets.push(globalPath);
 
   const release = () => {
-    for (const lockPath of acquired.splice(0)) {
+    for (const entry of acquired.splice(0)) {
       try {
-        const raw = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { pid?: unknown };
-        if (Number(raw.pid) === process.pid) fs.unlinkSync(lockPath);
+        const raw = JSON.parse(fs.readFileSync(entry.lockPath, "utf8")) as {
+          pid?: unknown;
+          lockId?: unknown;
+        };
+        if (Number(raw.pid) === process.pid && (raw.lockId === undefined || raw.lockId === entry.lockId)) {
+          fs.unlinkSync(entry.lockPath);
+        }
       } catch {
         // Best effort release
       }
@@ -193,19 +313,49 @@ export function acquireBuildLock(leanRoot: string, options?: { lane?: string; gl
   };
 
   for (const lockPath of targets) {
-    try {
-      fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-      fs.writeFileSync(lockPath, meta, { flag: "wx", encoding: "utf8" });
-      acquired.push(lockPath);
-    } catch {
-      // If a contender already won the lock, fail cleanly and release any partial locks.
-      if (fs.existsSync(lockPath)) {
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const tmpPath = `${lockPath}.tmp.${process.pid}.${randomUUID()}`;
+      try {
+        // Publish metadata atomically so contenders never see a 0-byte file.
+        fs.writeFileSync(tmpPath, meta, { encoding: "utf8" });
+        fs.linkSync(tmpPath, lockPath);
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // Best effort temp cleanup
+        }
+        acquired.push({ lockPath, lockId });
+        break;
+      } catch (err: unknown) {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // Ignore missing temp file
+        }
+        const code = typeof err === "object" && err !== null && "code" in err
+          ? (err as { code?: unknown }).code
+          : undefined;
+        if (code !== "EEXIST") {
+          release();
+          throw err;
+        }
+        if (attempt === 0 && isLockFileStale(lockPath, acquiredAt)) {
+          try {
+            const reapPath = `${lockPath}.reap.${process.pid}.${randomUUID()}`;
+            fs.renameSync(lockPath, reapPath);
+            fs.unlinkSync(reapPath);
+            continue;
+          } catch {
+            // Lost reap race
+          }
+        }
         release();
         throw new Error(`Build lock contention at ${lockPath}`);
       }
     }
   }
-  return { lockPaths: [...acquired], release };
+  return { lockPaths: acquired.map((a) => a.lockPath), release };
 }
 
 function toolchainArgs(cwd: string): string[] {
