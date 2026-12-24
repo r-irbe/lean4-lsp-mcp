@@ -46,9 +46,14 @@ function parseOptionalNonNegEnv(name: string): number | undefined {
 }
 
 function resolveGateDir(explicit?: string): string | undefined {
-  const candidate = explicit ?? process.env.HOST_RESOURCE_GATE_DIR ?? process.env.PI_FLEET_RESOURCE_GATE_DIR;
-  if (candidate !== undefined && candidate.trim().length > 0) {
-    return path.resolve(candidate.trim());
+  for (const candidate of [
+    explicit,
+    process.env.HOST_RESOURCE_GATE_DIR,
+    process.env.PI_FLEET_RESOURCE_GATE_DIR,
+  ]) {
+    if (candidate !== undefined && candidate.trim().length > 0) {
+      return path.resolve(candidate.trim());
+    }
   }
   return DEFAULT_GATE_DIR;
 }
@@ -117,7 +122,8 @@ function readReservedRamGb(gateDir?: string): { reservedRamGb: number; pressure:
           : typeof rec.acquiredAtMs === "number" &&
               Number.isFinite(rec.acquiredAtMs) &&
               typeof rec.durationMs === "number" &&
-              Number.isFinite(rec.durationMs)
+              Number.isFinite(rec.durationMs) &&
+              rec.durationMs > 0
             ? rec.acquiredAtMs + rec.durationMs
             : undefined;
       if (effectiveExpiry === undefined || now >= effectiveExpiry) continue;
@@ -225,8 +231,14 @@ export async function waitForHostMemory(options?: {
 }
 
 function isLockFileStale(lockPath: string, nowMs: number): boolean {
+  let rawText: string;
   try {
-    const raw = JSON.parse(fs.readFileSync(lockPath, "utf8")) as {
+    rawText = fs.readFileSync(lockPath, "utf8");
+  } catch {
+    return false;
+  }
+  try {
+    const raw = JSON.parse(rawText) as {
       pid?: unknown;
       acquiredAt?: unknown;
       ttlMs?: unknown;
@@ -248,7 +260,12 @@ function isLockFileStale(lockPath: string, nowMs: number): boolean {
     }
     return false;
   } catch {
-    return true;
+    // Grace age guards against racing a contender mid-write.
+    try {
+      return Date.now() - fs.statSync(lockPath).mtimeMs > 5_000;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -298,11 +315,24 @@ export function acquireBuildLock(
   for (const lockPath of targets) {
     fs.mkdirSync(path.dirname(lockPath), { recursive: true });
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      const tmpPath = `${lockPath}.tmp.${process.pid}.${randomUUID()}`;
       try {
-        fs.writeFileSync(lockPath, meta, { flag: "wx", encoding: "utf8" });
+        // Publish metadata atomically so contenders never see a 0-byte file.
+        fs.writeFileSync(tmpPath, meta, { encoding: "utf8" });
+        fs.linkSync(tmpPath, lockPath);
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // Best effort temp cleanup
+        }
         acquired.push({ lockPath, lockId });
         break;
       } catch (err: unknown) {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // Ignore missing temp file
+        }
         const code = typeof err === "object" && err !== null && "code" in err
           ? (err as { code?: unknown }).code
           : undefined;
